@@ -1,0 +1,3 @@
+# Phase 1: Python bindings + tests only (dashboard dependencies come in a later phase)
+numpy>=1.24
+pytest>=7.0

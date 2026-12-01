@@ -1,0 +1,13 @@
+# Normalise text files to LF in the repository.
+* text=auto
+
+# Windows batch scripts must keep CRLF line endings to run under cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.cpp text
+*.h   text
+*.cu  text
+*.cuh text
+*.py  text
+*.md  text

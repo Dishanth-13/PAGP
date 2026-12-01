@@ -1,0 +1,90 @@
+# ---------------------------------------------------------------------------
+# Build output (CMake / Ninja / MSVC / nvcc)
+# ---------------------------------------------------------------------------
+build/
+build-*/
+out/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+compile_commands.json
+.ninja_deps
+.ninja_log
+
+# Compiled objects and binaries
+*.obj
+*.o
+*.exe
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+*.exp
+*.ilk
+*.pdb
+*.idb
+*.ptx
+*.cubin
+*.fatbin
+*.tlog
+*.ii
+*.cudafe*
+*.module_id
+
+# Local toolchain smoke test (not part of the project)
+cuda_test.*
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# ---------------------------------------------------------------------------
+# Benchmark output (generated; keep the folder)
+# ---------------------------------------------------------------------------
+results/*
+!results/.gitkeep
+*.log
+
+# ---------------------------------------------------------------------------
+# Secrets and local configuration (never commit)
+# ---------------------------------------------------------------------------
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
+.streamlit/secrets.toml
+
+# ---------------------------------------------------------------------------
+# Editors, IDEs, OS and temporary files
+# ---------------------------------------------------------------------------
+.vscode/
+.vs/
+.idea/
+*.swp
+*~
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.DS_Store
