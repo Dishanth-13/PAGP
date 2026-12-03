@@ -49,9 +49,7 @@ int32_t generate(const PclPopEvalGenSpec& g, Tables& t) {
 }
 
 // Execution modes implemented so far.
-bool implemented(int mode) {
-    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP || mode == PCL_MODE_CUDA_BASIC;
-}
+bool implemented(int mode) { return mode >= PCL_MODE_SEQUENTIAL && mode <= PCL_MODE_CUDA_OPTIMIZED; }
 
 // A call that passed every check runs (OK), or the mode is not implemented yet.
 bool accepted(int mode, int32_t st, const char* msg) {
@@ -239,6 +237,25 @@ std::vector<ModeConfig> mode_configs() {
             v.push_back({PCL_MODE_CUDA_BASIC, s, 0,
                          "cuda basic block " + std::to_string(block) + " grid " + std::to_string(grid)});
         }
+    // Mode 3: every switch value, each tile with both layouts / gene widths /
+    // block reductions / final reductions / table modes.
+    for (int tile : {1, 2, 4, 8})
+        for (int layout : {1, 2})
+            for (int gene : {1, 4})
+                for (int br : {1, 2})
+                    for (int fr : {1, 2})
+                        for (int tables : {1, 2}) {
+                            PclPopEvalSpec s{};
+                            s.cand_tile = tile; s.layout = layout; s.gene_bytes = gene;
+                            s.block_reduce = br; s.final_reduce = fr; s.tables = tables;
+                            s.cuda_block_size = (tile + layout + gene + br) % 2 ? 96 : 256;
+                            v.push_back({PCL_MODE_CUDA_OPTIMIZED, s, 0,
+                                         "cuda opt T" + std::to_string(tile) + (layout == 1 ? " AoS" : " SoA") +
+                                             " g" + std::to_string(gene) + (br == 1 ? " tree" : " shuffle") +
+                                             (fr == 1 ? " two-stage" : " atomics") +
+                                             (tables == 1 ? " resident" : " re-upload") + " block " +
+                                             std::to_string(s.cuda_block_size)});
+                        }
     return v;
 }
 
@@ -281,7 +298,7 @@ void check_modes(const Options& o, bool cuda_ok) {
         s.population = P;
         PclBenchConfig cfg{};
         cfg.repetitions = 3;
-        cfg.warmup_runs = 1;
+        cfg.warmup_runs = 0;   // correctness only (GPU warm-up alone takes >= 500 ms)
         cfg.num_threads = c.threads;
         cfg.validate = 1;
         PclPopEvalResult res{};

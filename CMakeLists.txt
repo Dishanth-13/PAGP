@@ -92,6 +92,7 @@ add_library(pcl_core SHARED
     core/algorithms/popeval/popeval_omp.cpp
     core/algorithms/popeval/popeval_pack.cpp
     core/algorithms/popeval/popeval_cuda_basic.cu
+    core/algorithms/popeval/popeval_cuda_opt.cu
     core/algorithms/popeval/popeval_spec.cpp
     core/bindings/pcl_api.cpp
     core/bindings/pcl_api_layout.cpp

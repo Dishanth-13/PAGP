@@ -1,13 +1,12 @@
-# Workload 6 — Population Fitness Evaluation (Phase 1 specification)
+# Workload 6 — Population Fitness Evaluation (specification)
 
-Status: **Phase 1** (API v6). This phase provides the specification, deterministic
-table and population generators, the trusted sequential reference, host-side
-derivation of objectives and constraints, memory estimation and the API/ABI.
-The OpenMP and CUDA execution modes are **not implemented yet**:
-`pcl_popeval_compute` / `pcl_popeval_benchmark` fully validate their arguments
-and then return `PCL_ERR_INVALID_ARGUMENT` with
-"popeval mode N (name) is not implemented yet (Workload 6 Phase 1 provides
-validation only)". Population size 0 is a valid no-op and returns `PCL_OK`.
+Status: API v6. Phase 1 provides the specification, deterministic table and
+population generators, the trusted sequential reference, host-side derivation
+of objectives and constraints, memory estimation and the API/ABI. Phases 2–5
+implement the four execution modes (sequential, OpenMP, basic CUDA,
+optimized CUDA; section 6a). `pcl_popeval_compute` / `pcl_popeval_benchmark`
+fully validate their arguments before running. Population size 0 is a valid
+no-op and returns `PCL_OK` with no timing samples.
 
 ## 1. Problem
 
@@ -170,7 +169,7 @@ names the offending element or aggregate:
   from {3, 7, 255}. The positions are start + j·stride (mod N) with
   gcd(stride, N) = 1.
 
-## 3. Validation (for Phase 2+ modes)
+## 3. Validation
 
 * **Reference.** `pcl_popeval_reference` is sequential. It uses a Neumaier
   compensated sum per floating aggregate and int64 counts for CRIT and
@@ -219,7 +218,8 @@ names the offending element or aggregate:
   * `_reference`
   * `_derive`
   * `_memory_estimate`
-  * `_compute` and `_benchmark`, which are validation-only in Phase 1
+  * `_compute` (one untimed evaluation) and `_benchmark` (timed, every
+    measured run validated)
 * Timing quartiles use linear interpolation (NumPy default). `valid` = 1 only
   with ≥ 8 samples.
 
@@ -289,13 +289,83 @@ before any input buffer is read. A CUDA mode without a usable device returns
 * It never computes a speedup, kernel speedup, efficiency, GFLOP/s or
   throughput for such a run, and a failed sequential run is never used as the
   baseline. This applies to all workloads.
-* Smoke, tuning and full benchmark results are kept distinct (Phase 4 driver).
+* Smoke, tuning and full benchmark results are kept distinct (Phase 6 driver).
+
+## 6a. Execution modes
+
+**Benchmark protocol (all modes).**
+
+* Warm-up runs are executed but not recorded. CUDA modes use the
+  project-wide warm-up policy: at least 500 ms of wall time when warm-up is
+  requested.
+* Every measured run's output is compared with the reference after the run,
+  untimed. `validated_runs` counts the compared runs, and `first_failed_run`
+  is the first measured run that failed.
+* A failed validation keeps all timings (`VALIDATION_FAILED`).
+* Quartiles are only valid with ≥ 8 samples.
+* `throughput_mitems` = P·N / median(compute) / 10⁶.
+
+**Mode 0 (sequential).** Each candidate is evaluated over all items in order.
+Plain double accumulators are used, plus integer CRIT / INVALID counts.
+
+**Mode 1 (OpenMP).**
+
+* `omp_strategy` 1, population-parallel: `omp for` over the candidates. Each
+  candidate is summed by one thread in item order, so the results are
+  bit-identical to mode 0.
+* `omp_strategy` 2, item-parallel: 4096-item chunks (an internal constant)
+  are distributed. Each thread accumulates into its own P×11 row of the
+  88·T·P workspace. The rows are combined in thread order.
+* `omp_schedule` 1 is `static` and 2 is `dynamic`.
+* The actual team size is reported. A build without OpenMP returns
+  `OPENMP_UNAVAILABLE`.
+
+**Mode 2 (basic CUDA, S0).** A separate implementation with fixed choices:
+
+* int32 genes, widened on the host before timing.
+* AoS tables, re-uploaded with the genes in every run.
+* Grid (grid_items, P), with a grid-stride loop per candidate.
+* A shared-memory tree reduction per aggregate. It handles any multiple of
+  32 by first folding to the largest power of two.
+* A deterministic two-stage final reduction. Stage 2 runs one 128-thread
+  block per candidate.
+
+**Mode 3 (optimized CUDA).** Every switch is a real code path:
+
+* T ∈ {1,2,4,8} candidates per thread. Each item's table data is loaded once
+  and reused from registers.
+* Layout: AoS or SoA (the caller arrays, 68N bytes, no staging).
+* Genes: uint8 or int32.
+* Tables: resident (uploaded once, `table_upload_ms`) or re-uploaded.
+* Block reduction: tree or warp shuffle.
+* Final reduction: deterministic two-stage or FP64 atomics. The atomic
+  output reset is inside the compute interval.
+
+With the S0 switches, mode 3 performs mode 2's arithmetic in the same order,
+so the results are bit-identical.
+
+Registers per thread and local memory come from `cudaFuncGetAttributes` of
+the instantiated stage-1 kernel. None of the 32 instantiations spills (sm_86,
+CUDA 12.6).
+
+A kernel whose register count does not allow the requested block size is
+rejected with `INVALID_ARGUMENT`; the block size is never changed. The
+measured limits are:
+
+| T | registers/thread | largest block |
+|---|---|---|
+| 1 | 40–56 | 1024 |
+| 2 | 78–96 | 640–768 |
+| 4 | 128–142 | 384–512 |
+| 8 | 217–218 | 256 |
 
 ## 7. Phase plan
 
 | Phase | Content |
 |---|---|
-| 1 (this) | specification, generators, reference, derive, memory, API v6, ABI checks |
-| 2 | OpenMP modes, CUDA S0 (mode 2), native comparator |
-| 3 | optimised CUDA (mode 3) and tuning |
-| 4 | experiment driver (smoke / tuning / full, persistence, environment capture) |
+| 1 | specification, generators, reference, derive, memory, API v6, ABI checks |
+| 2 | sequential mode (mode 0), native comparator, benchmark protocol |
+| 3 | OpenMP mode (mode 1): population- and item-parallel, static / dynamic |
+| 4 | basic CUDA (mode 2, S0) |
+| 5 | optimized CUDA (mode 3) with every switch |
+| 6 | experiment driver (smoke / tuning / full, persistence, environment capture) |

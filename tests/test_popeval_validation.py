@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "build" / "bin"
 SEED = 20251201
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP, PopEvalMode.CUDA_BASIC}
+IMPLEMENTED = set(PopEvalMode)
 
 
 def accepted(mode, st, msg):
@@ -148,9 +148,15 @@ def test_spec_accepts_explicit_s0_values_and_non_power_of_two_blocks(eng, data, 
     s0 = dict(gene_bytes=4, tables=2, cand_tile=1, layout=1, block_reduce=1, final_reduce=1)
     st, msg = _status(eng, PopEvalMode.CUDA_BASIC, t, g, popeval_spec(4, **s0))
     assert accepted(PopEvalMode.CUDA_BASIC, st, msg), msg
-    for b in (32, 96, 160, 1024):
+    for b in (32, 96, 160):
         st, msg = _status(eng, PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(4, cuda_block_size=b))
         assert accepted(PopEvalMode.CUDA_OPTIMIZED, st, msg), (b, msg)
+    st, msg = _status(eng, PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(4, cuda_block_size=1024, cand_tile=1))
+    assert accepted(PopEvalMode.CUDA_OPTIMIZED, st, msg), msg
+    # The default tile (T = 2) needs more registers than 1024 threads allow:
+    # rejected with a diagnostic, the block size is never changed.
+    st, msg = _status(eng, PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(4, cuda_block_size=1024))
+    assert st == Status.INVALID_ARGUMENT and "exceeds" in msg and "registers" in msg, msg
 
 
 def test_reserved_and_population_limits(eng, data):

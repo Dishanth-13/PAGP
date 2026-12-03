@@ -119,7 +119,7 @@ std::string not_implemented(int32_t mode) {
 }
 
 bool mode_implemented(int32_t mode) {
-    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP || mode == PCL_MODE_CUDA_BASIC;
+    return api::is_valid_mode(mode);
 }
 
 // warmup + reps runs of a CUDA mode (resolved spec); hook after each measured run.
@@ -128,8 +128,7 @@ PclStatus run_cuda(int32_t mode, const PclPopEvalTables& t, const uint8_t* genes
                    const pe::RunHook& hook, pe::CudaRunOutput& co, std::string& error) {
     if (mode == PCL_MODE_CUDA_BASIC)
         return pe::cuda_basic_run(t, genes, r, warmup, reps, out, hook, co, error);
-    error = not_implemented(mode);
-    return PCL_ERR_INVALID_ARGUMENT;
+    return pe::cuda_opt_run(t, genes, r, warmup, reps, out, hook, co, error);
 }
 
 std::vector<double> run_field(const std::vector<GpuRunTimes>& runs, float GpuRunTimes::*field) {

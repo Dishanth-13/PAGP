@@ -10,11 +10,11 @@ import numpy as np
 import pytest
 
 from engine import popeval as pe
-from engine.native import (PopEvalMode, PopEvalValueKind, PopulationKind, Status, load,
-                           popeval_spec)
+from engine.native import (NativeError, PopEvalMode, PopEvalValueKind, PopulationKind, Status,
+                           load, popeval_spec)
 
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP, PopEvalMode.CUDA_BASIC}
+IMPLEMENTED = set(PopEvalMode)
 
 SIZES = [1, 31, 33, 257, 4099, 100003]
 SEEDS = [7, 20251201]
@@ -91,20 +91,31 @@ def test_exact_bit_identical(eng, cuda_available, mode, n):
             assert c.valid, (mode.name, n, seed, cfg, c)
 
 
-@pytest.mark.parametrize("mode", list(PopEvalMode))
+@pytest.mark.parametrize("mode", [PopEvalMode.CUDA_BASIC, PopEvalMode.CUDA_OPTIMIZED])
 def test_cuda_block_sizes_exact(eng, cuda_available, mode):
     need(mode, cuda_available)
-    if not mode.is_cuda:
-        pytest.skip("CUDA modes only")
     t = eng.popeval_generate_tables(4099, 3, value_kind=PopEvalValueKind.EXACT)
     g = populations(eng, t, 3)
     oracle = pe.oracle_for(t, g).astype(np.float64)
     extra = [dict()] if mode == PopEvalMode.CUDA_BASIC else \
         [dict(block_reduce=1), dict(block_reduce=2, cand_tile=8), dict(final_reduce=2)]
-    for b in range(32, 1025, 32):
-        for e in extra:
-            got = run(eng, mode, t, g, dict(cuda_block_size=b, **e), exact=True)
+    for e in extra:
+        rejected = []
+        for b in range(32, 1025, 32):
+            try:
+                got = run(eng, mode, t, g, dict(cuda_block_size=b, **e), exact=True)
+            except NativeError as exc:
+                # A kernel whose registers do not allow b threads per block is
+                # rejected with a diagnostic; the block size is never changed.
+                assert exc.status == Status.INVALID_ARGUMENT and "exceeds" in str(exc), (b, e, exc)
+                rejected.append(b)
+                continue
             assert pe.compare_aggregates(got, oracle, 4099, exact=True).valid, (b, e)
+        # Rejections only above a limit, and never at or below the default block (256).
+        assert rejected == list(range(rejected[0], 1025, 32)) if rejected else True, (e, rejected)
+        assert not rejected or rejected[0] > 256, (e, rejected)
+        if mode == PopEvalMode.CUDA_BASIC:
+            assert not rejected
 
 
 # -------------------------------------------------------- realistic tables
@@ -264,3 +275,59 @@ def test_cuda_basic_s0_protocol(eng, cuda_available):
     assert r.table_upload_ms == 0.0 and r.setup_ms > 0.0
     assert r.regs_per_thread > 0 and r.local_bytes >= 0
     assert (r.resolved["gene_bytes"], r.resolved["tables"], r.resolved["layout"]) == (4, 2, 1)
+
+
+# --------------------------------------------------------- CUDA optimized
+S0_SWITCHES = dict(cand_tile=1, layout=1, gene_bytes=4, block_reduce=1, final_reduce=1, tables=2)
+
+
+def test_cuda_opt_s0_switches_match_baseline(eng, cuda_available):
+    """Mode 3 with the S0 switches has mode 2's arithmetic and reduction order:
+    bit-identical results, also on realistic tables."""
+    need(PopEvalMode.CUDA_OPTIMIZED, cuda_available)
+    t = eng.popeval_generate_tables(100003, 41, profile=1, value_kind=PopEvalValueKind.REALISTIC)
+    g = populations(eng, t, 41)
+    for block, grid in ((256, 0), (96, 7), (1024, 3)):
+        geo = dict(cuda_block_size=block, grid_items=grid)
+        base = eng.popeval_compute(PopEvalMode.CUDA_BASIC, t, g, popeval_spec(13, **geo))
+        opt = eng.popeval_compute(PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(13, **geo, **S0_SWITCHES))
+        assert np.array_equal(base, opt), geo
+
+
+def test_cuda_opt_transfers_and_attributes(eng, cuda_available):
+    need(PopEvalMode.CUDA_OPTIMIZED, cuda_available)
+    n, P = 50021, 13
+    t = eng.popeval_generate_tables(n, 43, value_kind=PopEvalValueKind.EXACT)
+    g = populations(eng, t, 43)
+    for layout, table_bytes in ((1, 72 * n), (2, 68 * n)):
+        for gene, gb in ((1, 1), (4, 4)):
+            for tables in (1, 2):
+                spec = popeval_spec(P, layout=layout, gene_bytes=gene, tables=tables, exact_validation=1)
+                r = eng.popeval_benchmark(PopEvalMode.CUDA_OPTIMIZED, t, g, spec, repetitions=2,
+                                          warmup_runs=0)
+                assert r.status == Status.OK and r.valid, r.message
+                expected = gb * P * n + (table_bytes if tables == 2 else 0)
+                assert r.h2d_bytes_per_run == expected, (layout, gene, tables)
+                assert (r.table_upload_ms > 0.0) == (tables == 1)
+                assert r.regs_per_thread > 0 and r.local_bytes >= 0
+                assert r.resolved["layout"] == layout and r.resolved["gene_bytes"] == gene
+    # Defaults (provisional): T 2, SoA, uint8 genes, resident tables, shuffle, two-stage.
+    r = eng.popeval_benchmark(PopEvalMode.CUDA_OPTIMIZED, t, g, repetitions=2, warmup_runs=0)
+    assert r.status == Status.OK and r.h2d_bytes_per_run == P * n and r.table_upload_ms > 0.0
+
+
+def test_cuda_opt_two_stage_deterministic_and_atomics_bounded(eng, cuda_available):
+    need(PopEvalMode.CUDA_OPTIMIZED, cuda_available)
+    n = 100003
+    t = eng.popeval_generate_tables(n, 47, value_kind=PopEvalValueKind.REALISTIC)
+    g = populations(eng, t, 47)
+    ref = eng.popeval_reference(t, g)
+    for T in (1, 2, 4, 8):
+        spec = popeval_spec(13, cand_tile=T)
+        a = eng.popeval_compute(PopEvalMode.CUDA_OPTIMIZED, t, g, spec)
+        b = eng.popeval_compute(PopEvalMode.CUDA_OPTIMIZED, t, g, spec)
+        assert np.array_equal(a, b), T                       # fixed order: run-to-run identical
+        at = eng.popeval_compute(PopEvalMode.CUDA_OPTIMIZED, t, g,
+                                 popeval_spec(13, cand_tile=T, final_reduce=2))
+        c = pe.compare_aggregates(at, ref, n, exact=False)
+        assert c.valid and c.max_error_ratio <= 1.0, (T, c)
