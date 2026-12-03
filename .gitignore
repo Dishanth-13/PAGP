@@ -88,3 +88,6 @@ secrets*.json
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Local tooling (editor / assistant launch configs)
+.claude/

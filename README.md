@@ -30,6 +30,7 @@ For every workload and mode the project reports:
 * **C++17** and **CUDA C++** (CUDA Toolkit 12.6, `sm_86`), **OpenMP**
 * **CMake + Ninja**, built with MSVC 19.39 on Windows 11
 * **Python 3** with `ctypes` bindings, **NumPy** and **pytest**
+* **Streamlit**, **Plotly** and **pandas** for the interactive dashboard
 * A stable C-compatible API (`core/include/pcl_api.h`) exported from one shared library, `pcl_core.dll`
 
 ## Quick start
@@ -62,10 +63,16 @@ python -m engine.runner --problem sorting --lengths 1000000,10000000 --distribut
 
 Run an example benchmark sweep. `--problem` can be `matmul`, `reduction`, `histogram`, `sorting` or `monte_carlo`.
 
+```powershell
+python -m streamlit run dashboard/app.py
+```
+
+Launch the interactive dashboard **from the repository root**, then open http://localhost:8501 (see section 14).
+
 ## Project status
 
 All five computational workloads are implemented, tested and benchmarked on an NVIDIA GeForce RTX 3050 Laptop GPU.
-An interactive Streamlit dashboard for running and visualising experiments is planned.
+They can be run from the command line, from Python, or from the interactive multipage Streamlit dashboard.
 
 The rest of this document describes the architecture, each algorithm, the benchmarking methodology and the measured results in detail.
 
@@ -133,7 +140,14 @@ D:\PAGP
 │   ├── test_reduction_native.py  pytest: reduction (math.fsum reference, hidden-GPU test)
 │   ├── test_histogram_native.py  pytest: histogram (NumPy edge/searchsorted reference, hidden-GPU test)
 │   ├── test_sorting_native.py    pytest: sorting (np.sort + Counter references, hidden-GPU test)
-│   └── test_monte_carlo_native.py pytest: Monte Carlo (NumPy re-implementation of the generator)
+│   ├── test_monte_carlo_native.py pytest: Monte Carlo (NumPy re-implementation of the generator)
+│   └── test_dashboard_helpers.py pytest: dashboard helpers + Streamlit AppTest of every page
+├── dashboard\                    Streamlit dashboard (section 14)
+│   ├── app.py                    Entry point: theme, navigation, sidebar status
+│   ├── pages\                    01_Overview … 06_About
+│   └── ui\                       workload_config, execution, history, charts, analysis,
+│                                 results, components, styling, engine_state
+├── .streamlit\config.toml        Dashboard theme (dark) and privacy settings
 ├── scripts\build.cmd             Configure + build with the pinned MSVC toolset
 ├── results\                      Benchmark output (later phases)
 ├── CMakeLists.txt
@@ -954,3 +968,77 @@ Phase 5 added:
 | 5 | `PCL_ERR_CUDA_RUNTIME` | A CUDA call or kernel failed (the message names the call) |
 | 6 | `PCL_ERR_VALIDATION_FAILED` | Output outside tolerance (timings are still returned) |
 | 7 | `PCL_ERR_INTERNAL` | Unexpected C++ exception |
+
+## 14. Interactive dashboard (Phase 6)
+
+A multipage Streamlit application for running experiments interactively and analysing the results.
+It calls the existing engine (`engine/runner.py` → `pcl_core.dll`). Nothing is simulated, and nothing runs until you press **Run experiment**.
+
+### Setup and launch
+The dashboard needs the native library from section 3 and the Python packages:
+
+```powershell
+pip install -r requirements.txt
+```
+
+Then launch it **from the repository root**, so that `.streamlit/config.toml` (the dark theme) is picked up:
+
+```powershell
+python -m streamlit run dashboard/app.py
+```
+
+Open **http://localhost:8501** in a browser.
+* Stop the server (Ctrl+C) before rebuilding the engine. While it runs, it keeps `pcl_core.dll` loaded, and Windows then refuses to overwrite the file (`LNK1104`).
+* Navigate with the sidebar. Reloading the browser tab starts a new session with an empty history.
+
+### Pages
+| Page | Purpose |
+|---|---|
+| **Overview** | Native engine status, OpenMP thread count, the CUDA device detected by the probe (name, compute capability, SMs, memory, runtime/driver), the five workloads, and a summary of this session's experiments. A *Re-check devices* button re-runs the probe. |
+| **Experiment Workspace** | The central page: **one** workspace for all five workloads (see below). |
+| **Comparison Studio** | Choose a workload, experiments, configurations and implementations. Shows a comparison table and charts for time, speedup, OpenMP efficiency, CUDA kernel vs end-to-end, and correctness. Configuration differences (sizes, bins, datasets, seed, repetitions, threads) are flagged. |
+| **Performance Analytics** | Speedup and throughput vs input size, OpenMP thread scalability, GPU transfer overhead, kernel-only vs end-to-end speedup, and workload-specific views (contention, dataset dependence, Monte Carlo accuracy). Its **observations are generated from the session's results** and quote the measured numbers: CPU/GPU crossover, transfer-bound GPU runs, efficiency trends, tiling gain, atomic contention, data dependence and statistical error. A rule only fires when the data supports it. |
+| **Experiment History** | All experiments of the session: filter by workload, inspect each one, select rows to send to the Comparison Studio, **export CSV** (one row per experiment × run × implementation; unmeasured values are empty cells), and **clear** with confirmation. |
+| **About** | Execution models, workloads, architecture, methodology, speedup and efficiency definitions, and limitations. |
+
+### Using the Experiment Workspace
+1. **Choose the workload** in the selector: Matrix Multiplication, Reduction, Histogram, Sorting or Monte Carlo π. The configuration panel, the implementations and the explanations change with it.
+2. **Choose the implementations.** Any combination of the workload's real variants is allowed: sequential only, OpenMP only, CUDA only, any pair, or all.
+   CUDA variants are **hidden** when the probe finds no usable device; there is never a CPU fallback.
+3. **Set the inputs.** Only parameters the engine supports are offered, each validated against the engine's limits.
+
+   | Workload | Inputs |
+   |---|---|
+   | Matrix multiplication | Square presets (128–2048) or a custom m×k·k×n shape |
+   | Reduction | Array length(s) and input values (random, zeros, ones, alternating) |
+   | Histogram | Length(s), bin count(s), distribution(s) |
+   | Sorting | Length(s) and dataset(s) |
+   | Monte Carlo | Sample count(s), and CUDA threads per block and blocks |
+
+   Selecting several values creates a **sweep**: one run per combination, up to 40 runs per experiment.
+4. **Set the execution parameters:** OpenMP thread count(s) (several values make a scalability sweep), repetitions, the seed, and optionally the warm-up runs.
+5. Press **Run experiment**. A progress bar shows each run, and experiments are serialised server-wide so that concurrent sessions cannot distort each other's GPU timings.
+6. **Read the results.**
+   * Metric cards: fastest end-to-end time, best speedup, correctness, and a workload-specific value (π estimate, fullest histogram bin, or reference sum).
+   * A full table: median, minimum and standard deviation, H2D, D2H, end-to-end, speedup, kernel speedup, efficiency and throughput.
+   * Charts:
+     * a time breakdown (CPU compute vs GPU H2D + kernel + D2H);
+     * speedup and throughput;
+     * the actual histogram, for histograms;
+     * numerical accuracy, for reductions;
+     * scaling and comparison charts across the runs of a sweep (size, bin count, dataset, Monte Carlo accuracy vs N, thread scaling).
+
+   Missing metrics are shown as "—", never as 0.
+   Speedup and OpenMP efficiency need Sequential CPU **in the same run**; otherwise they are shown as unavailable.
+
+### Design notes
+* **Pure helpers, thin pages.** `ui/workload_config.py` (the registry of modes, parameters and limits, plus validation), `ui/execution.py` (sweep planning and runner calls), `ui/history.py` (flat table and CSV), `ui/charts.py` and `ui/analysis.py` contain no Streamlit code.
+  They are unit-tested in `tests/test_dashboard_helpers.py`, together with Streamlit `AppTest` runs of every page, a UI-driven experiment, the clear-history flow, and hidden-GPU behaviour.
+* **Caching.** Only the engine handle and the CUDA probe are cached (per server process). Benchmark results are never cached.
+* **Storage.** History lives in `st.session_state`. Records hold configurations and metrics, plus at most the histogram's bin counts; input arrays are never stored.
+
+### Limitations
+* History is per browser session and is lost on reload; export CSV to keep it. There is no database.
+* One experiment runs at a time per server, and a long sweep blocks the session until it finishes.
+* Interactive size limits are below the engine's limits (e.g. matrices ≤ 4096, sorting ≤ 5·10⁷ keys, Monte Carlo ≤ 10¹⁰ samples) to keep runs within seconds and within GPU memory.
+* The timing caveats of section 11 apply: power state, GPU clock ramp-up, CPU turbo decay, and PCIe variance.

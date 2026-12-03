@@ -1,0 +1,17 @@
+[theme]
+base = "dark"
+primaryColor = "#4C8DFF"
+backgroundColor = "#0A0E16"
+secondaryBackgroundColor = "#121A26"
+textColor = "#D6DEEB"
+font = "sans serif"
+
+[browser]
+# Keep the local laboratory private: no usage statistics are sent.
+gatherUsageStats = false
+
+[server]
+runOnSave = false
+
+[runner]
+fastReruns = true

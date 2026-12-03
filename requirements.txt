@@ -1,3 +1,8 @@
-# Phase 1: Python bindings + tests only (dashboard dependencies come in a later phase)
+# Python bindings, runner and tests
 numpy>=1.24
 pytest>=7.0
+
+# Dashboard (dashboard/app.py)
+streamlit>=1.45
+plotly>=5.24
+pandas>=2.0
