@@ -125,3 +125,78 @@ def compare_aggregates(got, ref, n_items: int, exact: bool) -> AggregateComparis
     cols = tuple(int(c) for c in np.flatnonzero(bad.any(axis=0)))
     return AggregateComparison(valid=not idx.size, exact=bool(exact), mismatches=int(idx.shape[0]),
                                first_bad=first, bad_aggregates=cols, max_error_ratio=ratio)
+
+
+# ------------------------------------------------------------ workload metadata
+# Engine-side description of Workload 6 (JSON-serialisable, for the runner
+# CLI, the experiment driver and any front end). Defaults are the native
+# mode defaults (spec field 0); nothing here changes behaviour.
+WORKLOAD = {
+    "id": "popeval",
+    "name": "Population fitness evaluation",
+    "description": ("Evaluates P candidate tier placements of N data items (TierMind model): "
+                    "11 raw aggregates per candidate (cost, weighted latency, moved bytes, "
+                    "per-tier GB and IOPS, critical and invalid counts)."),
+    "spec": "docs/workload6_spec.md",
+    "modes": [
+        {"id": 0, "label": "sequential", "cuda": False,
+         "description": "per-candidate loop, the speedup baseline"},
+        {"id": 1, "label": "openmp", "cuda": False,
+         "description": "population-parallel (bit-identical to mode 0) or item-parallel"},
+        {"id": 2, "label": "cuda_basic", "cuda": True,
+         "description": "S0: int32 genes, AoS tables re-uploaded per run, tree reduction, two-stage"},
+        {"id": 3, "label": "cuda_optimized", "cuda": True,
+         "description": ("candidate tiling, SoA, uint8 genes, resident tables, warp shuffles, "
+                         "optional FP64 atomics")},
+    ],
+    "inputs": {
+        "n_items": {"min": 1, "max": 2**31 - 1, "default": 100_000},
+        "population": {"min": 0, "max": 65535, "default": 64,
+                       "note": "P * N <= 2^31 - 1"},
+        "table_kind": {"choices": ["realistic", "exact"], "default": "realistic",
+                       "note": "exact = integer tables, bit-exact validation (N <= 786432)"},
+        "population_kind": {"choices": ["uniform", "near_current", "single_tier"],
+                            "default": "uniform"},
+        "seed": {"default": 20251201, "note": "tables use seed, the population seed + 1"},
+    },
+    "options": {
+        "openmp": {
+            "threads": {"default": 0, "note": "0 = OpenMP default"},
+            "omp_strategy": {"choices": {1: "population", 2: "item"}, "default": 1},
+            "omp_schedule": {"choices": {1: "static", 2: "dynamic"}, "default": 1},
+        },
+        "cuda_basic": {
+            "cuda_block_size": {"choices": [32, 64, 128, 256, 512, 1024], "default": 256},
+            "grid_items": {"default": 0, "note": "0 = min(ceil(N / block), 4 * SMs)"},
+        },
+        "cuda_optimized": {
+            "cuda_block_size": {"choices": [32, 64, 128, 256, 512, 1024], "default": 256,
+                                "note": "a block above the kernel's register limit is rejected"},
+            "grid_items": {"default": 0, "note": "0 = min(ceil(N / block), 4 * SMs)"},
+            "cand_tile": {"choices": [1, 2, 4, 8], "default": 2},
+            "layout": {"choices": {1: "aos", 2: "soa"}, "default": 2},
+            "gene_bytes": {"choices": [1, 4], "default": 1},
+            "tables": {"choices": {1: "resident", 2: "re-uploaded"}, "default": 1},
+            "block_reduce": {"choices": {1: "tree", 2: "warp shuffle"}, "default": 2},
+            "final_reduce": {"choices": {1: "two-stage", 2: "fp64 atomics"}, "default": 1},
+        },
+    },
+    "metrics": ["compute_median_ms", "h2d_ms", "d2h_ms", "end_to_end_ms", "speedup",
+                "kernel_speedup", "efficiency", "throughput_mitems", "transfer_overhead",
+                "table_upload_ms", "regs_per_thread", "local_bytes", "max_error_ratio",
+                "host_bytes", "device_bytes", "valid"],
+    "experiments": ["smoke", "full", "E1", "E2", "E3a", "E3b", "E3c", "E4"],
+}
+
+OMP_FIELDS = ("omp_strategy", "omp_schedule")
+CUDA_BASIC_FIELDS = ("cuda_block_size", "grid_items")
+CUDA_OPT_FIELDS = ("cuda_block_size", "grid_items", "cand_tile", "layout", "gene_bytes", "tables",
+                   "block_reduce", "final_reduce")
+
+
+def mode_spec_fields(mode: int, options: dict) -> dict:
+    """The spec fields that apply to ``mode``, taken from ``options`` (0 /
+    absent = mode default). Options of other modes are not passed on, so a
+    CUDA switch never changes a CPU run and vice versa."""
+    allowed = {0: (), 1: OMP_FIELDS, 2: CUDA_BASIC_FIELDS, 3: CUDA_OPT_FIELDS}[int(mode)]
+    return {k: int(v) for k, v in options.items() if k in allowed and v}

@@ -19,7 +19,7 @@ Every reported number comes from a real execution that has been validated agains
 | 3 | **Histogram** (int32, configurable bins and distributions) | single pass | thread-private histograms + parallel merge | global atomics | per-warp shared-memory sub-histograms |
 | 4 | **Sorting** (int32) | `std::sort` | chunk sort + merge-path parallel merge | 1-bit LSD radix sort (hand-written scan) | 4-bit tiled LSD radix sort |
 | 5 | **Monte Carlo π** | counter-based RNG, integer circle test | `reduction(+)` | grid-stride kernel, one atomic per block | (single CUDA version) |
-| 6 | **Population fitness evaluation** (TierMind model; native + Python API only so far) | per-candidate loop | population- or item-parallel | S0: int32 genes, AoS, tree, two-stage | candidate tiling, SoA, uint8 genes, resident tables, shuffles, optional FP64 atomics |
+| 6 | **Population fitness evaluation** (TierMind model; engine + experiment driver, not yet in the dashboard) | per-candidate loop | population- or item-parallel | S0: int32 genes, AoS, tree, two-stage | candidate tiling, SoA, uint8 genes, resident tables, shuffles, optional FP64 atomics |
 
 For every workload and mode the project reports:
 * timings: median, minimum and standard deviation;
@@ -75,7 +75,7 @@ Launch the interactive dashboard **from the repository root**, then open http://
 All five computational workloads are implemented, tested and benchmarked on an NVIDIA GeForce RTX 3050 Laptop GPU.
 They can be run from the command line, from Python, or from the interactive multipage Streamlit dashboard.
 
-Workload 6 (population fitness evaluation, modelled on TierMind) has all four execution modes in the native library and the Python bindings. The experiment driver and dashboard integration are not done yet.
+Workload 6 (population fitness evaluation, modelled on TierMind) has all four execution modes in the native library, the Python bindings and the engine runner (`--problem popeval`), plus a resumable experiment driver (`python -m engine.popeval_experiments --smoke | --full | --group E1 ... E4`). It is not in the dashboard yet.
 See [docs/workload6_spec.md](docs/workload6_spec.md).
 
 The rest of this document describes the architecture, each algorithm, the benchmarking methodology and the measured results in detail.
@@ -272,6 +272,18 @@ python -m engine.runner --problem monte_carlo --samples 100000,1000000,10000000,
 ```
 
 Runner options for Monte Carlo: `--samples` (comma list), `--seed`, `--cuda-block` (threads per block, 0 = 256), `--cuda-grid` (blocks, 0 = SMs × 8), `--modes sequential,openmp,cuda`.
+
+```powershell
+python -m engine.runner --problem popeval --items 100000,1000000 --population 64,256 --reps 15
+```
+
+Runner options for population fitness evaluation:
+
+* inputs: `--items` and `--population` (comma lists), `--table-kind realistic|exact`, `--population-kind`
+* OpenMP: `--omp-strategy 1|2`, `--omp-schedule 1|2`
+* mode 3 switches: `--tile`, `--layout`, `--gene-bytes`, `--tables`, `--block-reduce`, `--final-reduce`
+* CUDA modes: `--cuda-block`, `--cuda-grid` (blocks, 0 = min(ceil(N / block), 4 × SMs))
+* the experiment driver: `--experiment smoke | full | E1 … E4`, `--resume DIR`, `--dry-run`. See docs/workload6_spec.md section 8.
 
 Python usage:
 
