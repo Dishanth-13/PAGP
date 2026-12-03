@@ -70,6 +70,7 @@ add_library(pcl_core SHARED
     core/common/benchmark.cpp
     core/common/validation.cpp
     core/common/random.cpp
+    core/common/host_memory.cpp
     core/algorithms/matrix_multiplication/matrix_sequential.cpp
     core/algorithms/matrix_multiplication/matrix_openmp.cpp
     core/algorithms/matrix_multiplication/matrix_cuda.cu
@@ -85,7 +86,12 @@ add_library(pcl_core SHARED
     core/algorithms/monte_carlo/monte_carlo_sequential.cpp
     core/algorithms/monte_carlo/monte_carlo_openmp.cpp
     core/algorithms/monte_carlo/monte_carlo_cuda.cu
+    core/algorithms/popeval/popeval_generate.cpp
+    core/algorithms/popeval/popeval_reference.cpp
+    core/algorithms/popeval/popeval_spec.cpp
     core/bindings/pcl_api.cpp
+    core/bindings/pcl_api_layout.cpp
+    core/bindings/pcl_api_popeval.cpp
     core/bindings/pcl_api_reduction.cpp
     core/bindings/pcl_api_histogram.cpp
     core/bindings/pcl_api_sorting.cpp
@@ -95,7 +101,8 @@ add_library(pcl_core SHARED
 target_include_directories(pcl_core
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/core/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/common
-            ${CMAKE_CURRENT_SOURCE_DIR}/core/algorithms)
+            ${CMAKE_CURRENT_SOURCE_DIR}/core/algorithms
+            ${CMAKE_BINARY_DIR}/generated)
 
 target_compile_definitions(pcl_core PRIVATE PCL_BUILDING_DLL)
 
@@ -109,13 +116,49 @@ set_target_properties(pcl_core PROPERTIES
     CUDA_SEPARABLE_COMPILATION OFF
     WINDOWS_EXPORT_ALL_SYMBOLS OFF)
 
+set(PCL_MSVC_CXX_OPTIONS /W4 /permissive- /utf-8 /EHsc)
+set(PCL_MSVC_CUDA_OPTIONS -Xcompiler=/W3,/utf-8,/EHsc)
+set(PCL_CUDA_OPTIONS --Werror=cross-execution-space-call)
 if(MSVC)
     target_compile_options(pcl_core PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /utf-8 /EHsc>
-        $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/W3,/utf-8,/EHsc>)
+        "$<$<COMPILE_LANGUAGE:CXX>:${PCL_MSVC_CXX_OPTIONS}>"
+        "$<$<COMPILE_LANGUAGE:CUDA>:${PCL_MSVC_CUDA_OPTIONS}>")
 endif()
 target_compile_options(pcl_core PRIVATE
-    $<$<COMPILE_LANGUAGE:CUDA>:--Werror=cross-execution-space-call>)
+    "$<$<COMPILE_LANGUAGE:CUDA>:${PCL_CUDA_OPTIONS}>")
+
+# ---------------------------------------------------------------------------
+# Build description for pcl_build_info() (generated header)
+# ---------------------------------------------------------------------------
+string(TOUPPER "${CMAKE_BUILD_TYPE}" _pcl_bt)
+set(PCL_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
+set(_pcl_cxx "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${_pcl_bt}} ${OpenMP_CXX_FLAGS}")
+set(_pcl_cuda "${CMAKE_CUDA_FLAGS} ${CMAKE_CUDA_FLAGS_${_pcl_bt}}")
+if(MSVC)
+    list(JOIN PCL_MSVC_CXX_OPTIONS " " _pcl_opts)
+    string(APPEND _pcl_cxx " ${_pcl_opts}")
+    list(JOIN PCL_MSVC_CUDA_OPTIONS " " _pcl_opts)
+    string(APPEND _pcl_cuda " ${_pcl_opts}")
+endif()
+list(JOIN PCL_CUDA_OPTIONS " " _pcl_opts)
+list(GET CMAKE_CUDA_ARCHITECTURES 0 _pcl_arch)
+string(REGEX REPLACE "[^0-9].*$" "" PCL_BUILD_CUDA_ARCH "${_pcl_arch}")
+string(APPEND _pcl_cuda " ${_pcl_opts} -arch=sm_${PCL_BUILD_CUDA_ARCH}")
+string(REGEX REPLACE " +" " " _pcl_cxx "${_pcl_cxx}")
+string(REGEX REPLACE " +" " " _pcl_cuda "${_pcl_cuda}")
+string(STRIP "${_pcl_cxx}" _pcl_cxx)
+string(STRIP "${_pcl_cuda}" _pcl_cuda)
+string(REPLACE "\\" "\\\\" _pcl_cxx "${_pcl_cxx}")
+string(REPLACE "\"" "\\\"" _pcl_cxx "${_pcl_cxx}")
+string(REPLACE "\\" "\\\\" _pcl_cuda "${_pcl_cuda}")
+string(REPLACE "\"" "\\\"" _pcl_cuda "${_pcl_cuda}")
+set(PCL_BUILD_CXX_FLAGS "${_pcl_cxx}")
+set(PCL_BUILD_CUDA_FLAGS "${_pcl_cuda}")
+string(REGEX MATCH "^([0-9]+)[.]([0-9]+)" _pcl_nvcc "${CMAKE_CUDA_COMPILER_VERSION}")
+set(PCL_BUILD_NVCC_MAJOR "${CMAKE_MATCH_1}")
+set(PCL_BUILD_NVCC_MINOR "${CMAKE_MATCH_2}")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/core/common/pcl_build_config.h.in
+               ${CMAKE_BINARY_DIR}/generated/pcl_build_config.h @ONLY)
 
 # ---------------------------------------------------------------------------
 # Self-test executable (uses only the public C API)
@@ -125,10 +168,32 @@ add_executable(pcl_selftest
     core/tools/selftest_reduction.cpp
     core/tools/selftest_histogram.cpp
     core/tools/selftest_sorting.cpp
-    core/tools/selftest_monte_carlo.cpp)
+    core/tools/selftest_monte_carlo.cpp
+    core/tools/selftest_popeval.cpp)
 target_link_libraries(pcl_selftest PRIVATE pcl_core)
 if(MSVC)
     target_compile_options(pcl_selftest PRIVATE /W4 /permissive- /utf-8 /EHsc)
+endif()
+
+# ---------------------------------------------------------------------------
+# Internal unit tests: helpers that are not reachable through the public API
+# (overflow-checked arithmetic, quartiles, Box-Muller, spec resolution and the
+# memory formulas). Compiled from the same sources as pcl_core.
+# ---------------------------------------------------------------------------
+add_executable(pcl_unittest
+    core/tools/pcl_unittest.cpp
+    core/common/benchmark.cpp
+    core/common/host_memory.cpp
+    core/algorithms/popeval/popeval_spec.cpp)
+target_include_directories(pcl_unittest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/common
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/algorithms)
+# Internal sources are linked statically here, not imported from the DLL.
+target_compile_definitions(pcl_unittest PRIVATE PCL_BUILDING_DLL)
+target_link_libraries(pcl_unittest PRIVATE CUDA::cudart_static)
+if(MSVC)
+    target_compile_options(pcl_unittest PRIVATE ${PCL_MSVC_CXX_OPTIONS})
 endif()
 
 # ---------------------------------------------------------------------------

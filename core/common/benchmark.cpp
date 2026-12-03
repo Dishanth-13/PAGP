@@ -36,6 +36,28 @@ PclTimingStats compute_stats(const std::vector<double>& samples_ms) {
     return s;
 }
 
+PclTimingQuartiles compute_quartiles(const std::vector<double>& samples_ms) {
+    PclTimingQuartiles q;
+    std::memset(&q, 0, sizeof(q));
+    if (samples_ms.empty()) return q;
+
+    std::vector<double> v(samples_ms);
+    std::sort(v.begin(), v.end());
+    const std::size_t n = v.size();
+    auto at = [&](double p) {
+        const double h = static_cast<double>(n - 1) * p;
+        const std::size_t lo = static_cast<std::size_t>(std::floor(h));
+        const std::size_t hi = std::min(lo + 1, n - 1);
+        return v[lo] + (h - static_cast<double>(lo)) * (v[hi] - v[lo]);
+    };
+    q.samples = static_cast<int32_t>(n);
+    q.q1_ms   = at(0.25);
+    q.q3_ms   = at(0.75);
+    q.iqr_ms  = q.q3_ms - q.q1_ms;
+    q.valid   = n >= static_cast<std::size_t>(kMinQuartileSamples) ? 1 : 0;
+    return q;
+}
+
 PclTimingStats gpu_stats(const std::vector<GpuRunTimes>& runs, float GpuRunTimes::*field) {
     std::vector<double> v;
     v.reserve(runs.size());

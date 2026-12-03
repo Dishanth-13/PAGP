@@ -43,6 +43,19 @@ inline double elapsed_ms(Clock::time_point t0, Clock::time_point t1) {
 PclTimingStats compute_stats(const std::vector<double>& samples_ms);
 PclTimingStats empty_stats();
 
+// First / third quartile and IQR of the samples, by linear interpolation
+// between order statistics (NumPy's default "linear" method):
+//   q(p) = v[floor(h)] + (h - floor(h)) * (v[floor(h)+1] - v[floor(h)]),
+//   h = (n - 1) * p, v sorted ascending.
+// valid = 1 only when there are at least kMinQuartileSamples samples; with
+// fewer samples the values are still computed but flagged as not meaningful.
+constexpr int kMinQuartileSamples = 8;
+PclTimingQuartiles compute_quartiles(const std::vector<double>& samples_ms);
+
+// ----------------------------------------------------------- host_memory.cpp
+// Currently available physical memory in bytes, or -1 if it cannot be queried.
+int64_t host_available_bytes();
+
 // Times `warmup + reps` calls of `fn` (which returns PclStatus) with
 // steady_clock; only the last `reps` durations are appended to `samples_ms`.
 // Stops at the first non-OK status and returns it.

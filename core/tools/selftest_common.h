@@ -10,7 +10,7 @@ namespace selftest {
 
 struct Options {
     bool             bench = true;
-    std::string      only = "all";   // all | matmul | reduction | histogram | sorting | monte_carlo
+    std::string      only = "all";   // all | matmul | reduction | histogram | sorting | monte_carlo | popeval
     std::vector<int> bench_sizes = {512, 1024, 2048};             // matmul n
     std::vector<int64_t> reduce_sizes = {1000, 10000, 100000, 1000000, 10000000};
     std::vector<int64_t> hist_sizes = {10000, 100000, 1000000, 10000000};
@@ -26,6 +26,7 @@ struct Options {
     bool run_histogram() const { return only == "all" || only == "histogram"; }
     bool run_sorting() const   { return only == "all" || only == "sorting"; }
     bool run_monte_carlo() const { return only == "all" || only == "monte_carlo"; }
+    bool run_popeval() const   { return only == "all" || only == "popeval"; }
 };
 
 inline int& failures() {
@@ -57,5 +58,8 @@ void run_sorting_benchmarks(const Options& o, bool cuda_ok);
 // selftest_monte_carlo.cpp
 void run_monte_carlo_correctness(const Options& o, bool cuda_ok);
 void run_monte_carlo_benchmarks(const Options& o, bool cuda_ok);
+
+// selftest_popeval.cpp (Workload 6, Phase 1: generators, reference, derive, validation)
+void run_popeval_correctness(const Options& o, bool cuda_ok);
 
 }  // namespace selftest

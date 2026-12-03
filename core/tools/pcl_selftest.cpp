@@ -4,7 +4,7 @@
 // API (pcl_api.h), i.e. it exercises exactly what Python will call later.
 //
 // Usage:
-//   pcl_selftest [--only all|matmul|reduction|histogram|sorting|monte_carlo] [--no-bench]
+//   pcl_selftest [--only all|matmul|reduction|histogram|sorting|monte_carlo|popeval] [--no-bench]
 //                [--bench-sizes 512,1024,2048]
 //                [--reduce-sizes 1000,10000,100000,1000000,10000000]
 //                [--hist-sizes 10000,100000,1000000,10000000] [--hist-bins 16,256]
@@ -15,7 +15,7 @@
 // The matrix-multiplication tests live in this file, the reduction tests in
 // selftest_reduction.cpp, the histogram tests in selftest_histogram.cpp, the
 // sorting tests in selftest_sorting.cpp and the Monte Carlo tests in
-// selftest_monte_carlo.cpp.
+// selftest_monte_carlo.cpp and the Workload 6 tests in selftest_popeval.cpp.
 //
 // Exit code: 0 = all tests passed, 1 = at least one test failed,
 //            2 = CUDA unavailable (CUDA tests could not run).
@@ -82,7 +82,7 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--threads")     o.threads = std::atoi(need("--threads"));
         else if (a == "--seed")        o.seed = std::strtoull(need("--seed"), nullptr, 10);
         else if (a == "-h" || a == "--help") {
-            std::printf("usage: pcl_selftest [--only all|matmul|reduction|histogram|sorting|monte_carlo] [--no-bench] "
+            std::printf("usage: pcl_selftest [--only all|matmul|reduction|histogram|sorting|monte_carlo|popeval] [--no-bench] "
                         "[--bench-sizes 512,1024] [--reduce-sizes 1000,1000000] "
                         "[--hist-sizes 10000,1000000] [--hist-bins 16,256] [--sort-sizes 1000,1000000] [--mc-sizes 100000,100000000] "
                         "[--reps N] [--threads T] [--seed S]\n");
@@ -93,8 +93,8 @@ bool parse_args(int argc, char** argv, Options& o) {
         }
     }
     if (o.only != "all" && o.only != "matmul" && o.only != "reduction" && o.only != "histogram" &&
-        o.only != "sorting" && o.only != "monte_carlo") {
-        std::fprintf(stderr, "--only must be all, matmul, reduction, histogram, sorting or monte_carlo\n");
+        o.only != "sorting" && o.only != "monte_carlo" && o.only != "popeval") {
+        std::fprintf(stderr, "--only must be all, matmul, reduction, histogram, sorting, monte_carlo or popeval\n");
         std::exit(64);
     }
     return true;
@@ -344,6 +344,9 @@ int main(int argc, char** argv) {
     if (o.run_monte_carlo()) {
         run_monte_carlo_correctness(o, cuda_ok);
         if (o.bench) run_monte_carlo_benchmarks(o, cuda_ok);
+    }
+    if (o.run_popeval()) {
+        run_popeval_correctness(o, cuda_ok);   // no benchmarks yet (Phase 1)
     }
 
     std::printf("\n=== Summary ===\n");

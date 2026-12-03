@@ -17,7 +17,8 @@
  *
  * Scope: environment probing, matrix multiplication (Phase 1),
  *        sum reduction (Phase 2), histogram (Phase 3), sorting (Phase 4),
- *        Monte Carlo pi estimation (Phase 5).
+ *        Monte Carlo pi estimation (Phase 5), population fitness
+ *        evaluation (Workload 6, API v6).
  *
  * Versioning: PCL_API_VERSION is bumped whenever functions or structs are
  * added or changed. Existing functions and struct layouts are never changed
@@ -43,10 +44,12 @@ extern "C" {
 #endif
 
 /* Bump whenever a struct layout or function signature changes. */
-#define PCL_API_VERSION 5   /* 2: reduction API, mode aliases, pcl_struct_size
+#define PCL_API_VERSION 6   /* 2: reduction API, mode aliases, pcl_struct_size
                                 3: histogram API, distributions
                                 4: sorting API
-                                5: Monte Carlo pi API                         */
+                                5: Monte Carlo pi API
+                                6: population fitness evaluation (Workload 6),
+                                   pcl_struct_field_offset, pcl_build_info  */
 
 #define PCL_MESSAGE_LEN 256
 
@@ -95,8 +98,26 @@ typedef enum PclStructId {
     PCL_STRUCT_HIST_RESULT   = 6,
     PCL_STRUCT_SORT_RESULT   = 7,
     PCL_STRUCT_MC_SPEC       = 8,
-    PCL_STRUCT_MC_RESULT     = 9
+    PCL_STRUCT_MC_RESULT     = 9,
+    /* API v6 */
+    PCL_STRUCT_POPEVAL_TABLES    = 10,
+    PCL_STRUCT_POPEVAL_CONSTANTS = 11,
+    PCL_STRUCT_POPEVAL_GENSPEC   = 12,
+    PCL_STRUCT_POPEVAL_SPEC      = 13,
+    PCL_STRUCT_POPEVAL_RESULT    = 14,
+    PCL_STRUCT_TIMING_QUARTILES  = 15,
+    PCL_STRUCT_FIELD_LAYOUT      = 16,
+    PCL_STRUCT_BUILD_INFO        = 17,
+    PCL_STRUCT_POPEVAL_MEMORY    = 18
 } PclStructId;
+
+/* Field kinds reported by pcl_struct_field_offset(). */
+typedef enum PclFieldKind {
+    PCL_FIELD_SCALAR  = 0,
+    PCL_FIELD_POINTER = 1,
+    PCL_FIELD_ARRAY   = 2,   /* fixed-size array (e.g. char message[256])  */
+    PCL_FIELD_STRUCT  = 3    /* nested struct (e.g. PclTimingStats)         */
+} PclFieldKind;
 
 /* Input distributions for pcl_hist_generate(). All draw integers in
  * [min_value, max_value] (W = max - min + 1 values):
@@ -413,6 +434,229 @@ typedef struct PclDeviceInfo {
 } PclDeviceInfo;
 
 /* ------------------------------------------------------------------------ */
+/* Population fitness evaluation (Workload 6, API v6)                        */
+/* ------------------------------------------------------------------------ */
+/* Model (adapted from TierMind-GPU, github.com/Chandan17kota/PAGP_EL):
+ * N items, K = 3 tiers, a population of P candidate placements
+ * genes[p*N + i] = x in {0, 1, 2}; any gene x >= 3 is INVALID.
+ * Per candidate the 11 raw aggregates are, over items with a valid gene:
+ *   [0]  STORAGE  = sum cost[i*3 + x]
+ *   [1]  WLAT     = sum wlat[i*3 + x]
+ *   [2]  MOVED    = sum size[i] * (x != current[i])
+ *   [3+k] GB_k    = sum size[i] * (x == k)            k = 0, 1, 2
+ *   [6+k] IOPS_k  = sum lam[i]  * (x == k)
+ *   [9]  CRIT     = sum bad[i*3 + x]                  (integer count)
+ *   [10] INVALID  = #{i : x >= 3}                     (integer count, all items)
+ * Objectives F (3) and constraints G (10) are derived on the host from the
+ * aggregates by pcl_popeval_derive() (see its comment). */
+#define PCL_POPEVAL_TIERS           3
+#define PCL_POPEVAL_NUM_AGG         11
+#define PCL_POPEVAL_NUM_OBJ         3
+#define PCL_POPEVAL_NUM_CON         10
+#define PCL_POPEVAL_MAX_POPULATION  65535          /* CUDA grid.y limit        */
+#define PCL_POPEVAL_MAX_ITEMS       2147483647LL   /* N <= 2^31 - 1            */
+#define PCL_POPEVAL_MAX_CELLS       2147483647LL   /* P * N <= 2^31 - 1        */
+/* Exact-integer tables: cost/wlat in [1, 786432], size/lam in [1, 65536]. */
+#define PCL_POPEVAL_EXACT_MAX_TABLE 786432
+#define PCL_POPEVAL_EXACT_MAX_SIZE  65536
+
+typedef enum PclPopEvalAggregate {
+    PCL_AGG_STORAGE = 0, PCL_AGG_WLAT = 1, PCL_AGG_MOVED = 2,
+    PCL_AGG_GB0 = 3, PCL_AGG_GB1 = 4, PCL_AGG_GB2 = 5,
+    PCL_AGG_IOPS0 = 6, PCL_AGG_IOPS1 = 7, PCL_AGG_IOPS2 = 8,
+    PCL_AGG_CRIT = 9, PCL_AGG_INVALID = 10
+} PclPopEvalAggregate;
+
+typedef enum PclPopEvalProfile {
+    PCL_POPEVAL_PROFILE_ONPREM = 0,
+    PCL_POPEVAL_PROFILE_CLOUD  = 1
+} PclPopEvalProfile;
+
+typedef enum PclPopEvalValueKind {
+    PCL_POPEVAL_VALUES_REALISTIC = 0,
+    PCL_POPEVAL_VALUES_EXACT     = 1   /* integer-valued, see docs/workload6_spec.md */
+} PclPopEvalValueKind;
+
+typedef enum PclPopEvalPopulationKind {
+    PCL_POPEVAL_POP_UNIFORM      = 0,  /* x uniform in {0,1,2}                        */
+    PCL_POPEVAL_POP_NEAR_CURRENT = 1,  /* x = current, flipped with probability param
+                                          to one of the two other tiers (uniformly)  */
+    PCL_POPEVAL_POP_SINGLE_TIER  = 2   /* candidate p: every gene = p mod 3          */
+} PclPopEvalPopulationKind;
+
+/* Caller-owned input tables, row-major [i*3 + k]. All values finite, >= 0. */
+typedef struct PclPopEvalTables {
+    int64_t        n_items;    /* N, 1 .. 2^31-1                              */
+    const double*  cost;       /* N*3                                         */
+    const double*  wlat;       /* N*3                                         */
+    const uint8_t* bad;        /* N*3, 0 or 1                                 */
+    const double*  size;       /* N                                           */
+    const double*  lam;        /* N                                           */
+    const uint8_t* current;    /* N, 0..2                                     */
+} PclPopEvalTables;
+
+/* Constants of the derived objectives / constraints.
+ *   budget     > 0, or +inf (unconstrained)
+ *   mig_budget >= 0, or +inf (unconstrained)
+ *   mu >= 0, sum_w > 0, capacity[k] > 0, iops_limit[k] > 0: all finite.
+ * iops_limit already includes the 0.8 headroom. NaN is always rejected. */
+typedef struct PclPopEvalConstants {
+    double budget;
+    double mig_budget;
+    double mu;
+    double sum_w;
+    double capacity[3];
+    double iops_limit[3];
+} PclPopEvalConstants;
+
+/* Table generator specification. reserved[] must be zero. */
+typedef struct PclPopEvalGenSpec {
+    int64_t  n_items;          /* 1 .. 2^31-1                                 */
+    uint64_t seed;
+    int32_t  profile;          /* PclPopEvalProfile                           */
+    int32_t  value_kind;       /* PclPopEvalValueKind                         */
+    double   budget_phi;       /* >= 0: budget = (1+phi) * sum cost[i,current] */
+    double   mig_frac;         /* >= 0: mig_budget = mig_frac * sum size      */
+    int32_t  reserved[4];
+} PclPopEvalGenSpec;
+
+/* Execution specification. EVERY field uses 0 = "default of the mode"; the
+ * values actually used are reported in PclPopEvalResult.resolved.
+ *   omp_strategy : 1 population-parallel, 2 item-parallel     (mode 1 only)
+ *   omp_schedule : 1 static, 2 dynamic                        (mode 1 only)
+ *   cuda_block_size : multiple of 32 in [32, 1024]            (modes 2, 3)
+ *   grid_items   : >= 1 blocks along the items                (modes 2, 3)
+ *   gene_bytes   : 1 (uint8) or 4 (int32, widened on the host, untimed)
+ *   tables       : 1 resident on the device, 2 re-uploaded every run
+ *   cand_tile    : candidates per thread T in {1, 2, 4, 8}
+ *   layout       : 1 AoS, 2 SoA
+ *   block_reduce : 1 shared-memory tree, 2 warp shuffle
+ *   final_reduce : 1 deterministic two-stage, 2 FP64 atomics
+ *   exact_validation : 0 error-bound comparison, 1 bit-exact comparison
+ *                      (tables must be integer-valued, see docs)
+ * Mode 2 (CUDA basic, the S0 baseline) accepts only 0 or the S0 value for
+ * gene_bytes (4), tables (2), cand_tile (1), layout (1), block_reduce (1) and
+ * final_reduce (1). CPU modes require every CUDA field to be 0; CUDA modes
+ * require the OpenMP fields to be 0. reserved[] must be zero. */
+typedef struct PclPopEvalSpec {
+    int32_t population;        /* P, 0 .. 65535                               */
+    int32_t omp_strategy;
+    int32_t omp_schedule;
+    int32_t cuda_block_size;
+    int32_t grid_items;
+    int32_t gene_bytes;
+    int32_t tables;
+    int32_t cand_tile;
+    int32_t layout;
+    int32_t block_reduce;
+    int32_t final_reduce;
+    int32_t exact_validation;
+    int32_t reserved[4];
+} PclPopEvalSpec;
+
+/* Quartiles of the measured samples (linear interpolation between order
+ * statistics, NumPy's default). valid = 1 only when samples >= 8. */
+typedef struct PclTimingQuartiles {
+    double  q1_ms;
+    double  q3_ms;
+    double  iqr_ms;
+    int32_t samples;
+    int32_t valid;
+} PclTimingQuartiles;
+
+/* Result of one population-evaluation benchmark. Measurement boundaries:
+ *   CPU modes : `compute` = the whole evaluation; `end_to_end` == `compute`.
+ *   CUDA modes: `h2d` = genes (+ tables when re-uploaded), `compute` = all
+ *               kernels incl. the final reduction, `d2h` = P*11 doubles,
+ *               `end_to_end` = one event pair around all of it. Resident
+ *               tables are uploaded once (`table_upload_ms`). */
+typedef struct PclPopEvalResult {
+    int32_t  status;
+    int32_t  mode;
+    int64_t  n_items;
+    int32_t  population;
+    int32_t  threads_used;
+    int32_t  block_size;
+    int32_t  grid_size;
+    int32_t  warmup_runs;
+    int32_t  validated;
+    int32_t  valid;
+    int32_t  validated_runs;
+    int32_t  first_failed_run;   /* -1 if none                                 */
+    int32_t  exact;              /* 1 = bit-exact comparison was used          */
+    int32_t  regs_per_thread;    /* -1 for CPU modes                           */
+    int32_t  local_bytes;        /* per-thread local memory (spills), -1 CPU   */
+    double   max_error_ratio;    /* max |got - ref| / bound                    */
+    double   setup_ms;
+    double   table_upload_ms;
+    int64_t  h2d_bytes_per_run;
+    int64_t  host_bytes;
+    int64_t  device_bytes;
+    double   throughput_mitems;  /* P*N / median(compute) / 1e6               */
+    PclPopEvalSpec     resolved; /* spec after defaults were applied          */
+    PclTimingStats     compute;
+    PclTimingStats     h2d;
+    PclTimingStats     d2h;
+    PclTimingStats     end_to_end;
+    PclTimingQuartiles compute_q;
+    PclTimingQuartiles end_to_end_q;
+    char     message[PCL_MESSAGE_LEN];
+} PclPopEvalResult;
+
+/* Layout of one field of a public struct (see pcl_struct_field_offset). */
+typedef struct PclFieldLayout {
+    int64_t struct_size;
+    int64_t struct_align;
+    int64_t field_offset;
+    int64_t field_size;
+    int32_t field_count;
+    int32_t field_kind;          /* PclFieldKind                               */
+} PclFieldLayout;
+
+/* Compile-time description of the library build. */
+typedef struct PclBuildInfo {
+    int32_t api_version;
+    int32_t openmp_version;      /* _OPENMP, 0 without OpenMP                  */
+    int32_t cuda_enabled;        /* 1: CUDA code compiled in                   */
+    int32_t cuda_arch;           /* e.g. 86                                    */
+    int32_t msvc_full_ver;       /* _MSC_FULL_VER, 0 for other compilers       */
+    int32_t nvcc_major;
+    int32_t nvcc_minor;
+    int32_t debug;               /* 1 for a Debug build                        */
+    char    build_type[64];
+    char    cxx_flags[PCL_MESSAGE_LEN];
+    char    cuda_flags[PCL_MESSAGE_LEN];
+} PclBuildInfo;
+
+/* Memory needed by one population-evaluation call, in bytes.
+ * Host:   tables 68N and genes P*N (caller-owned, counted only when
+ *         include_caller_buffers = 1); reference 2*88P (sum + compensation);
+ *         output 88P; temp = OpenMP item-parallel partials 88*T*P, or the
+ *         widened int32 genes 4*P*N for CUDA gene_bytes = 4.
+ * Device: tables 72N (AoS) or 68N (SoA); genes P*N*gene_bytes; partials
+ *         88*grid_items*ceil(P/T)*T (two-stage) or 0 (atomics); output 88P.
+ * host_ok  : host_total   <= 0.8 * host_available (available physical RAM)
+ * device_ok: device_total <= 0.9 * device_available (cudaMemGetInfo free)
+ * *_available is -1 when it cannot be queried (device: CPU modes). */
+typedef struct PclPopEvalMemory {
+    int64_t host_tables;
+    int64_t host_genes;
+    int64_t host_reference;
+    int64_t host_output;
+    int64_t host_temp;
+    int64_t host_total;
+    int64_t dev_tables;
+    int64_t dev_genes;
+    int64_t dev_partials;
+    int64_t dev_output;
+    int64_t dev_total;
+    int64_t host_available;
+    int64_t dev_available;
+    int32_t host_ok;
+    int32_t device_ok;
+} PclPopEvalMemory;
+
+/* ------------------------------------------------------------------------ */
 /* Library / environment                                                     */
 /* ------------------------------------------------------------------------ */
 PCL_API int32_t     pcl_api_version(void);
@@ -422,6 +666,15 @@ PCL_API void        pcl_abi_sizes(int32_t* bench_config, int32_t* matmul_result,
                                   int32_t* device_info);
 /* sizeof() of the struct identified by a PclStructId, or -1 if unknown. */
 PCL_API int32_t     pcl_struct_size(int32_t struct_id);
+/* Layout of field `field_index` (declaration order; arrays and nested structs
+ * count as one field) of the struct `struct_id`, from offsetof / sizeof /
+ * alignof. struct_size, struct_align and field_count are filled whenever the
+ * struct id is known, also when field_index is out of range (which returns
+ * PCL_ERR_INVALID_ARGUMENT). */
+PCL_API int32_t     pcl_struct_field_offset(int32_t struct_id, int32_t field_index,
+                                            PclFieldLayout* out);
+/* Compile-time build description (compiler, flags, CUDA architecture). */
+PCL_API int32_t     pcl_build_info(PclBuildInfo* out);
 PCL_API const char* pcl_status_string(int32_t status);
 PCL_API const char* pcl_mode_string(int32_t mode);
 
@@ -570,6 +823,76 @@ PCL_API int32_t pcl_mc_compute(int32_t mode, const PclMcSpec* spec, int32_t num_
  * Returns result->status (PCL_ERR_VALIDATION_FAILED keeps the timings). */
 PCL_API int32_t pcl_mc_benchmark(int32_t mode, const PclMcSpec* spec, const PclBenchConfig* cfg,
                                  const int64_t* reference_inside, PclMcResult* result);
+
+/* ------------------------------------------------------------------------ */
+/* Population fitness evaluation (Workload 6)                                */
+/* ------------------------------------------------------------------------ */
+/* Deterministic tables for (n_items, seed, profile, value_kind): every output
+ * array must hold N*3 (cost, wlat, bad) or N (size, lam, current) elements.
+ * `constants` receives the matching derive constants. */
+PCL_API int32_t pcl_popeval_generate_tables(const PclPopEvalGenSpec* spec,
+                                            double* cost, double* wlat, uint8_t* bad,
+                                            double* size, double* lam, uint8_t* current,
+                                            PclPopEvalConstants* constants,
+                                            char* message, int32_t message_len);
+
+/* Deterministic population of `population` candidates (genes: P*N bytes).
+ *   kind  : PclPopEvalPopulationKind
+ *   param : NEAR_CURRENT flip probability in [0, 1]; must be 0 otherwise
+ *   invalid_per_candidate : 0..N distinct positions per candidate are set to
+ *                           an invalid gene from {3, 7, 255}
+ * Only tables->n_items and tables->current are read (current only for
+ * NEAR_CURRENT). */
+PCL_API int32_t pcl_popeval_generate_population(const PclPopEvalTables* tables,
+                                                int32_t population, int32_t kind,
+                                                double param, int32_t invalid_per_candidate,
+                                                uint64_t seed, uint8_t* genes,
+                                                char* message, int32_t message_len);
+
+/* Trusted reference: sequential, Neumaier-compensated per-aggregate sums,
+ * integer counts for CRIT and INVALID. out_agg: P*11 doubles. */
+PCL_API int32_t pcl_popeval_reference(const PclPopEvalTables* tables, const uint8_t* genes,
+                                      int32_t population, double* out_agg,
+                                      char* message, int32_t message_len);
+
+/* Single, untimed evaluation in `mode` (out_agg: P*11 doubles).
+ * API v6 / Phase 1: arguments, limits and the spec are fully validated, but
+ * no execution mode is implemented yet; valid calls return
+ * PCL_ERR_INVALID_ARGUMENT with "mode ... is not implemented yet". */
+PCL_API int32_t pcl_popeval_compute(int32_t mode, const PclPopEvalTables* tables,
+                                    const uint8_t* genes, const PclPopEvalSpec* spec,
+                                    int32_t num_threads, double* out_agg,
+                                    char* message, int32_t message_len);
+
+/* Benchmarks one mode (reference_agg / out_agg may be NULL).
+ * API v6 / Phase 1: validation only, as for pcl_popeval_compute. */
+PCL_API int32_t pcl_popeval_benchmark(int32_t mode, const PclPopEvalTables* tables,
+                                      const uint8_t* genes, const PclPopEvalSpec* spec,
+                                      const PclBenchConfig* cfg, const double* reference_agg,
+                                      double* out_agg, PclPopEvalResult* result);
+
+/* Objectives F (P*3) and constraints G (P*10) from aggregates (P*11):
+ *   F0 = STORAGE + mu*MOVED      F1 = WLAT / sum_w      F2 = MOVED
+ *   G0     = (STORAGE - budget) / budget          (-1 if budget = +inf)
+ *   G1+k   = (GB_k - capacity[k]) / max(capacity[k], 1e-12)
+ *   G4+k   = (IOPS_k - iops_limit[k]) / max(iops_limit[k], 1e-12)
+ *   G7     = CRIT
+ *   G8     = (MOVED - mig_budget) / max(mig_budget, 1e-9)   (-1 if +inf)
+ *   G9     = INVALID
+ * A candidate is feasible when every G <= 1e-9. */
+PCL_API int32_t pcl_popeval_derive(const PclPopEvalConstants* constants, const double* agg,
+                                   int32_t population, double* F, double* G,
+                                   char* message, int32_t message_len);
+
+/* Memory estimate for a benchmark call of `mode` (see PclPopEvalMemory).
+ * Uses the spec's population and resolved defaults; num_threads <= 0 means
+ * the OpenMP default. CUDA modes query the device (CUDA_UNAVAILABLE if there
+ * is none). Sizes are computed with overflow-checked 64-bit arithmetic;
+ * an overflow returns PCL_ERR_INVALID_ARGUMENT. */
+PCL_API int32_t pcl_popeval_memory_estimate(int32_t mode, int64_t n_items,
+                                            const PclPopEvalSpec* spec, int32_t num_threads,
+                                            int32_t include_caller_buffers,
+                                            PclPopEvalMemory* out);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -95,6 +95,15 @@ PCL_API int32_t pcl_struct_size(int32_t struct_id) {
         case PCL_STRUCT_SORT_RESULT:   return static_cast<int32_t>(sizeof(PclSortResult));
         case PCL_STRUCT_MC_SPEC:       return static_cast<int32_t>(sizeof(PclMcSpec));
         case PCL_STRUCT_MC_RESULT:     return static_cast<int32_t>(sizeof(PclMcResult));
+        case PCL_STRUCT_POPEVAL_TABLES:    return static_cast<int32_t>(sizeof(PclPopEvalTables));
+        case PCL_STRUCT_POPEVAL_CONSTANTS: return static_cast<int32_t>(sizeof(PclPopEvalConstants));
+        case PCL_STRUCT_POPEVAL_GENSPEC:   return static_cast<int32_t>(sizeof(PclPopEvalGenSpec));
+        case PCL_STRUCT_POPEVAL_SPEC:      return static_cast<int32_t>(sizeof(PclPopEvalSpec));
+        case PCL_STRUCT_POPEVAL_RESULT:    return static_cast<int32_t>(sizeof(PclPopEvalResult));
+        case PCL_STRUCT_TIMING_QUARTILES:  return static_cast<int32_t>(sizeof(PclTimingQuartiles));
+        case PCL_STRUCT_FIELD_LAYOUT:      return static_cast<int32_t>(sizeof(PclFieldLayout));
+        case PCL_STRUCT_BUILD_INFO:        return static_cast<int32_t>(sizeof(PclBuildInfo));
+        case PCL_STRUCT_POPEVAL_MEMORY:    return static_cast<int32_t>(sizeof(PclPopEvalMemory));
         default:                       return -1;
     }
 }

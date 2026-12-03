@@ -16,7 +16,8 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
-from ctypes import POINTER, c_char, c_char_p, c_double, c_float, c_int32, c_int64, c_uint32, c_uint64
+from ctypes import (POINTER, c_char, c_char_p, c_double, c_float, c_int32, c_int64, c_uint8, c_uint32,
+                    c_uint64)
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -25,7 +26,7 @@ from typing import Optional
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_API_VERSION = 5
+EXPECTED_API_VERSION = 6
 MESSAGE_LEN = 256
 
 
@@ -175,6 +176,69 @@ class StructId(IntEnum):
     SORT_RESULT = 7
     MC_SPEC = 8
     MC_RESULT = 9
+    # API v6
+    POPEVAL_TABLES = 10
+    POPEVAL_CONSTANTS = 11
+    POPEVAL_GENSPEC = 12
+    POPEVAL_SPEC = 13
+    POPEVAL_RESULT = 14
+    TIMING_QUARTILES = 15
+    FIELD_LAYOUT = 16
+    BUILD_INFO = 17
+    POPEVAL_MEMORY = 18
+
+
+class FieldKind(IntEnum):
+    """Field kinds reported by pcl_struct_field_offset (PclFieldKind)."""
+
+    SCALAR = 0
+    POINTER = 1
+    ARRAY = 2
+    STRUCT = 3
+
+
+class PopEvalMode(IntEnum):
+    """Execution modes of Workload 6 (population fitness evaluation)."""
+
+    SEQUENTIAL = 0
+    OPENMP = 1
+    CUDA_BASIC = 2       # S0 baseline
+    CUDA_OPTIMIZED = 3   # switchable kernel (provisional defaults until the E3 ablation)
+
+    @property
+    def label(self) -> str:
+        return {0: "sequential", 1: "openmp", 2: "cuda_basic", 3: "cuda_optimized"}[int(self)]
+
+    @property
+    def is_cuda(self) -> bool:
+        return self in (PopEvalMode.CUDA_BASIC, PopEvalMode.CUDA_OPTIMIZED)
+
+
+class PopEvalProfile(IntEnum):
+    ONPREM = 0
+    CLOUD = 1
+
+
+class PopEvalValueKind(IntEnum):
+    REALISTIC = 0
+    EXACT = 1        # integer-valued tables for bit-exact validation
+
+
+class PopulationKind(IntEnum):
+    UNIFORM = 0
+    NEAR_CURRENT = 1   # current placement, each gene flipped with probability `param`
+    SINGLE_TIER = 2    # candidate p: every gene = p mod 3
+
+
+POPEVAL_TIERS = 3
+POPEVAL_NUM_AGG = 11
+POPEVAL_NUM_OBJ = 3
+POPEVAL_NUM_CON = 10
+POPEVAL_MAX_POPULATION = 65535
+POPEVAL_MAX_ITEMS = 2**31 - 1
+POPEVAL_MAX_CELLS = 2**31 - 1
+POPEVAL_EXACT_MAX_TABLE = 786432
+POPEVAL_EXACT_MAX_SIZE = 65536
 
 
 # ---------------------------------------------------------------- structures
@@ -385,6 +449,201 @@ class PclDeviceInfo(ctypes.Structure):
         ("name", c_char * MESSAGE_LEN),
         ("message", c_char * MESSAGE_LEN),
     ]
+
+
+# ------------------------------------------------- API v6: Workload 6 + ABI
+class PclPopEvalTables(ctypes.Structure):
+    _fields_ = [
+        ("n_items", c_int64),
+        ("cost", POINTER(c_double)),
+        ("wlat", POINTER(c_double)),
+        ("bad", POINTER(c_uint8)),
+        ("size", POINTER(c_double)),
+        ("lam", POINTER(c_double)),
+        ("current", POINTER(c_uint8)),
+    ]
+
+
+class PclPopEvalConstants(ctypes.Structure):
+    _fields_ = [
+        ("budget", c_double),
+        ("mig_budget", c_double),
+        ("mu", c_double),
+        ("sum_w", c_double),
+        ("capacity", c_double * 3),
+        ("iops_limit", c_double * 3),
+    ]
+
+
+class PclPopEvalGenSpec(ctypes.Structure):
+    _fields_ = [
+        ("n_items", c_int64),
+        ("seed", c_uint64),
+        ("profile", c_int32),
+        ("value_kind", c_int32),
+        ("budget_phi", c_double),
+        ("mig_frac", c_double),
+        ("reserved", c_int32 * 4),
+    ]
+
+
+class PclPopEvalSpec(ctypes.Structure):
+    _fields_ = [
+        ("population", c_int32),
+        ("omp_strategy", c_int32),
+        ("omp_schedule", c_int32),
+        ("cuda_block_size", c_int32),
+        ("grid_items", c_int32),
+        ("gene_bytes", c_int32),
+        ("tables", c_int32),
+        ("cand_tile", c_int32),
+        ("layout", c_int32),
+        ("block_reduce", c_int32),
+        ("final_reduce", c_int32),
+        ("exact_validation", c_int32),
+        ("reserved", c_int32 * 4),
+    ]
+
+
+class PclTimingQuartiles(ctypes.Structure):
+    _fields_ = [
+        ("q1_ms", c_double),
+        ("q3_ms", c_double),
+        ("iqr_ms", c_double),
+        ("samples", c_int32),
+        ("valid", c_int32),
+    ]
+
+
+class PclPopEvalResult(ctypes.Structure):
+    _fields_ = [
+        ("status", c_int32),
+        ("mode", c_int32),
+        ("n_items", c_int64),
+        ("population", c_int32),
+        ("threads_used", c_int32),
+        ("block_size", c_int32),
+        ("grid_size", c_int32),
+        ("warmup_runs", c_int32),
+        ("validated", c_int32),
+        ("valid", c_int32),
+        ("validated_runs", c_int32),
+        ("first_failed_run", c_int32),
+        ("exact", c_int32),
+        ("regs_per_thread", c_int32),
+        ("local_bytes", c_int32),
+        ("max_error_ratio", c_double),
+        ("setup_ms", c_double),
+        ("table_upload_ms", c_double),
+        ("h2d_bytes_per_run", c_int64),
+        ("host_bytes", c_int64),
+        ("device_bytes", c_int64),
+        ("throughput_mitems", c_double),
+        ("resolved", PclPopEvalSpec),
+        ("compute", PclTimingStats),
+        ("h2d", PclTimingStats),
+        ("d2h", PclTimingStats),
+        ("end_to_end", PclTimingStats),
+        ("compute_q", PclTimingQuartiles),
+        ("end_to_end_q", PclTimingQuartiles),
+        ("message", c_char * MESSAGE_LEN),
+    ]
+
+
+class PclFieldLayout(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", c_int64),
+        ("struct_align", c_int64),
+        ("field_offset", c_int64),
+        ("field_size", c_int64),
+        ("field_count", c_int32),
+        ("field_kind", c_int32),
+    ]
+
+
+class PclBuildInfo(ctypes.Structure):
+    _fields_ = [
+        ("api_version", c_int32),
+        ("openmp_version", c_int32),
+        ("cuda_enabled", c_int32),
+        ("cuda_arch", c_int32),
+        ("msvc_full_ver", c_int32),
+        ("nvcc_major", c_int32),
+        ("nvcc_minor", c_int32),
+        ("debug", c_int32),
+        ("build_type", c_char * 64),
+        ("cxx_flags", c_char * MESSAGE_LEN),
+        ("cuda_flags", c_char * MESSAGE_LEN),
+    ]
+
+
+class PclPopEvalMemory(ctypes.Structure):
+    _fields_ = [
+        ("host_tables", c_int64),
+        ("host_genes", c_int64),
+        ("host_reference", c_int64),
+        ("host_output", c_int64),
+        ("host_temp", c_int64),
+        ("host_total", c_int64),
+        ("dev_tables", c_int64),
+        ("dev_genes", c_int64),
+        ("dev_partials", c_int64),
+        ("dev_output", c_int64),
+        ("dev_total", c_int64),
+        ("host_available", c_int64),
+        ("dev_available", c_int64),
+        ("host_ok", c_int32),
+        ("device_ok", c_int32),
+    ]
+
+
+# Every public struct, by PclStructId. The layout of each one is compared
+# field by field with the DLL (pcl_struct_field_offset) when it is loaded.
+STRUCT_CLASSES: dict[StructId, type] = {
+    StructId.BENCH_CONFIG: PclBenchConfig,
+    StructId.MATMUL_RESULT: PclMatmulResult,
+    StructId.DEVICE_INFO: PclDeviceInfo,
+    StructId.REDUCE_RESULT: PclReduceResult,
+    StructId.TIMING_STATS: PclTimingStats,
+    StructId.HIST_SPEC: PclHistSpec,
+    StructId.HIST_RESULT: PclHistResult,
+    StructId.SORT_RESULT: PclSortResult,
+    StructId.MC_SPEC: PclMcSpec,
+    StructId.MC_RESULT: PclMcResult,
+    StructId.POPEVAL_TABLES: PclPopEvalTables,
+    StructId.POPEVAL_CONSTANTS: PclPopEvalConstants,
+    StructId.POPEVAL_GENSPEC: PclPopEvalGenSpec,
+    StructId.POPEVAL_SPEC: PclPopEvalSpec,
+    StructId.POPEVAL_RESULT: PclPopEvalResult,
+    StructId.TIMING_QUARTILES: PclTimingQuartiles,
+    StructId.FIELD_LAYOUT: PclFieldLayout,
+    StructId.BUILD_INFO: PclBuildInfo,
+    StructId.POPEVAL_MEMORY: PclPopEvalMemory,
+}
+
+
+def ctypes_field_kind(ctype) -> FieldKind:
+    """FieldKind of a ctypes field type (same classification as the DLL)."""
+    if issubclass(ctype, ctypes.Structure):
+        return FieldKind.STRUCT
+    if issubclass(ctype, ctypes.Array):
+        return FieldKind.ARRAY
+    if issubclass(ctype, (ctypes._Pointer, ctypes.c_void_p, ctypes.c_char_p)):
+        return FieldKind.POINTER
+    return FieldKind.SCALAR
+
+
+def ctypes_layout(cls) -> dict:
+    """Layout of a ctypes struct in the same shape as the native probe."""
+    return {
+        "size": ctypes.sizeof(cls),
+        "align": ctypes.alignment(cls),
+        "fields": [
+            {"name": name, "offset": getattr(cls, name).offset, "size": getattr(cls, name).size,
+             "kind": int(ctypes_field_kind(ftype))}
+            for name, ftype in cls._fields_
+        ],
+    }
 
 
 # ------------------------------------------------------------ Python results
@@ -747,6 +1006,152 @@ class McBenchResult:
 
 
 @dataclass
+class TimingQuartiles:
+    """First / third quartile and IQR (ms); ``valid`` only with >= 8 samples."""
+
+    q1_ms: float
+    q3_ms: float
+    iqr_ms: float
+    samples: int
+    valid: bool
+
+    @classmethod
+    def from_c(cls, q: PclTimingQuartiles) -> "TimingQuartiles":
+        return cls(q.q1_ms, q.q3_ms, q.iqr_ms, q.samples, bool(q.valid))
+
+
+POPEVAL_SPEC_FIELDS = tuple(name for name, _ in PclPopEvalSpec._fields_ if name != "reserved")
+
+
+def _spec_to_dict(s: PclPopEvalSpec) -> dict:
+    return {name: int(getattr(s, name)) for name in POPEVAL_SPEC_FIELDS}
+
+
+@dataclass
+class PopEvalBenchResult:
+    """Python view of ``PclPopEvalResult`` (Workload 6)."""
+
+    mode: PopEvalMode
+    status: Status
+    message: str
+    n_items: int
+    population: int
+    threads_used: int
+    block_size: int
+    grid_size: int
+    warmup_runs: int
+    validated: bool
+    valid: bool
+    validated_runs: int
+    first_failed_run: int
+    exact: bool
+    regs_per_thread: int
+    local_bytes: int
+    max_error_ratio: float
+    setup_ms: float
+    table_upload_ms: float
+    h2d_bytes_per_run: int
+    host_bytes: int
+    device_bytes: int
+    throughput_mitems: float
+    resolved: dict
+    compute: TimingStats
+    h2d: TimingStats
+    d2h: TimingStats
+    end_to_end: TimingStats
+    compute_q: TimingQuartiles
+    end_to_end_q: TimingQuartiles
+
+    @property
+    def ok(self) -> bool:
+        return self.status == Status.OK
+
+    @classmethod
+    def from_c(cls, r: PclPopEvalResult) -> "PopEvalBenchResult":
+        return cls(
+            mode=_to_mode(PopEvalMode, r.mode), status=_to_status(r.status),
+            message=r.message.decode("utf-8", errors="replace"),
+            n_items=r.n_items, population=r.population, threads_used=r.threads_used,
+            block_size=r.block_size, grid_size=r.grid_size, warmup_runs=r.warmup_runs,
+            validated=bool(r.validated), valid=bool(r.valid), validated_runs=r.validated_runs,
+            first_failed_run=r.first_failed_run, exact=bool(r.exact),
+            regs_per_thread=r.regs_per_thread, local_bytes=r.local_bytes,
+            max_error_ratio=r.max_error_ratio, setup_ms=r.setup_ms,
+            table_upload_ms=r.table_upload_ms, h2d_bytes_per_run=r.h2d_bytes_per_run,
+            host_bytes=r.host_bytes, device_bytes=r.device_bytes,
+            throughput_mitems=r.throughput_mitems, resolved=_spec_to_dict(r.resolved),
+            compute=TimingStats.from_c(r.compute), h2d=TimingStats.from_c(r.h2d),
+            d2h=TimingStats.from_c(r.d2h), end_to_end=TimingStats.from_c(r.end_to_end),
+            compute_q=TimingQuartiles.from_c(r.compute_q),
+            end_to_end_q=TimingQuartiles.from_c(r.end_to_end_q),
+        )
+
+
+@dataclass
+class PopEvalTables:
+    """Workload 6 input tables (NumPy arrays owned by Python) and the
+    matching derive constants. ``view()`` builds the C struct; keep this
+    object alive while the view is in use."""
+
+    cost: np.ndarray      # (N, 3) float64
+    wlat: np.ndarray      # (N, 3) float64
+    bad: np.ndarray       # (N, 3) uint8
+    size: np.ndarray      # (N,) float64
+    lam: np.ndarray       # (N,) float64
+    current: np.ndarray   # (N,) uint8
+    constants: dict = field(default_factory=dict)
+
+    @property
+    def n_items(self) -> int:
+        return int(self.size.shape[0])
+
+    def view(self) -> PclPopEvalTables:
+        n = self.n_items
+        for name, arr, shape, dtype in (("cost", self.cost, (n, 3), np.float64),
+                                        ("wlat", self.wlat, (n, 3), np.float64),
+                                        ("bad", self.bad, (n, 3), np.uint8),
+                                        ("size", self.size, (n,), np.float64),
+                                        ("lam", self.lam, (n,), np.float64),
+                                        ("current", self.current, (n,), np.uint8)):
+            if arr.shape != shape or arr.dtype != dtype or not arr.flags.c_contiguous:
+                raise ValueError(f"tables.{name} must be a C-contiguous {np.dtype(dtype).name} "
+                                 f"array of shape {shape}, got {arr.dtype} {arr.shape}")
+        return PclPopEvalTables(
+            n, self.cost.ctypes.data_as(POINTER(c_double)), self.wlat.ctypes.data_as(POINTER(c_double)),
+            self.bad.ctypes.data_as(POINTER(c_uint8)), self.size.ctypes.data_as(POINTER(c_double)),
+            self.lam.ctypes.data_as(POINTER(c_double)), self.current.ctypes.data_as(POINTER(c_uint8)))
+
+
+def popeval_constants_to_c(c: dict) -> PclPopEvalConstants:
+    out = PclPopEvalConstants()
+    out.budget = float(c["budget"])
+    out.mig_budget = float(c["mig_budget"])
+    out.mu = float(c["mu"])
+    out.sum_w = float(c["sum_w"])
+    for k in range(3):
+        out.capacity[k] = float(c["capacity"][k])
+        out.iops_limit[k] = float(c["iops_limit"][k])
+    return out
+
+
+def popeval_constants_from_c(c: PclPopEvalConstants) -> dict:
+    return {"budget": c.budget, "mig_budget": c.mig_budget, "mu": c.mu, "sum_w": c.sum_w,
+            "capacity": [c.capacity[k] for k in range(3)],
+            "iops_limit": [c.iops_limit[k] for k in range(3)]}
+
+
+def popeval_spec(population: int = 0, **fields) -> PclPopEvalSpec:
+    """PclPopEvalSpec with the given fields (all others 0 = mode default)."""
+    s = PclPopEvalSpec()
+    s.population = int(population)
+    for name, value in fields.items():
+        if name not in POPEVAL_SPEC_FIELDS:
+            raise ValueError(f"unknown PclPopEvalSpec field {name!r}")
+        setattr(s, name, int(value))
+    return s
+
+
+@dataclass
 class DeviceInfo:
     available: bool
     status: Status
@@ -820,6 +1225,10 @@ def _fptr(arr: Optional[np.ndarray]):
 
 def _dptr(arr: np.ndarray):
     return arr.ctypes.data_as(POINTER(c_double))
+
+
+def _u8ptr(arr: np.ndarray):
+    return arr.ctypes.data_as(POINTER(c_uint8))
 
 
 def _iptr(arr: np.ndarray):
@@ -923,6 +1332,37 @@ class NativeEngine:
         L.pcl_abi_sizes.argtypes = [POINTER(c_int32)] * 3
         L.pcl_struct_size.restype = c_int32
         L.pcl_struct_size.argtypes = [c_int32]
+        L.pcl_struct_field_offset.restype = c_int32
+        L.pcl_struct_field_offset.argtypes = [c_int32, c_int32, POINTER(PclFieldLayout)]
+        L.pcl_build_info.restype = c_int32
+        L.pcl_build_info.argtypes = [POINTER(PclBuildInfo)]
+        L.pcl_popeval_generate_tables.restype = c_int32
+        L.pcl_popeval_generate_tables.argtypes = [
+            POINTER(PclPopEvalGenSpec), POINTER(c_double), POINTER(c_double), POINTER(c_uint8),
+            POINTER(c_double), POINTER(c_double), POINTER(c_uint8), POINTER(PclPopEvalConstants),
+            POINTER(c_char), c_int32]
+        L.pcl_popeval_generate_population.restype = c_int32
+        L.pcl_popeval_generate_population.argtypes = [
+            POINTER(PclPopEvalTables), c_int32, c_int32, c_double, c_int32, c_uint64,
+            POINTER(c_uint8), POINTER(c_char), c_int32]
+        L.pcl_popeval_reference.restype = c_int32
+        L.pcl_popeval_reference.argtypes = [POINTER(PclPopEvalTables), POINTER(c_uint8), c_int32,
+                                            POINTER(c_double), POINTER(c_char), c_int32]
+        L.pcl_popeval_compute.restype = c_int32
+        L.pcl_popeval_compute.argtypes = [c_int32, POINTER(PclPopEvalTables), POINTER(c_uint8),
+                                          POINTER(PclPopEvalSpec), c_int32, POINTER(c_double),
+                                          POINTER(c_char), c_int32]
+        L.pcl_popeval_benchmark.restype = c_int32
+        L.pcl_popeval_benchmark.argtypes = [c_int32, POINTER(PclPopEvalTables), POINTER(c_uint8),
+                                            POINTER(PclPopEvalSpec), POINTER(PclBenchConfig),
+                                            POINTER(c_double), POINTER(c_double),
+                                            POINTER(PclPopEvalResult)]
+        L.pcl_popeval_derive.restype = c_int32
+        L.pcl_popeval_derive.argtypes = [POINTER(PclPopEvalConstants), POINTER(c_double), c_int32,
+                                         POINTER(c_double), POINTER(c_double), POINTER(c_char), c_int32]
+        L.pcl_popeval_memory_estimate.restype = c_int32
+        L.pcl_popeval_memory_estimate.argtypes = [c_int32, c_int64, POINTER(PclPopEvalSpec), c_int32,
+                                                  c_int32, POINTER(PclPopEvalMemory)]
         L.pcl_fill_uniform_f64.restype = c_int32
         L.pcl_fill_uniform_f64.argtypes = [POINTER(c_double), c_int64, c_uint64]
         L.pcl_reduce_reference.restype = c_int32
@@ -987,31 +1427,63 @@ class NativeEngine:
         ]
 
     def _check_abi(self) -> None:
+        """Fails immediately unless the DLL and these bindings agree on the API
+        version and on the layout of EVERY public struct: size, alignment,
+        field count, and each field's offset, size and kind (size-only checks
+        cannot see reordered fields)."""
         version = self._lib.pcl_api_version()
         if version != EXPECTED_API_VERSION:
             raise NativeLibraryError(
                 f"pcl_core API version {version} does not match the Python bindings "
                 f"({EXPECTED_API_VERSION}); rebuild the DLL or update engine/native.py"
             )
-        structs = {
-            StructId.BENCH_CONFIG: PclBenchConfig,
-            StructId.MATMUL_RESULT: PclMatmulResult,
-            StructId.DEVICE_INFO: PclDeviceInfo,
-            StructId.REDUCE_RESULT: PclReduceResult,
-            StructId.TIMING_STATS: PclTimingStats,
-            StructId.HIST_SPEC: PclHistSpec,
-            StructId.HIST_RESULT: PclHistResult,
-            StructId.SORT_RESULT: PclSortResult,
-            StructId.MC_SPEC: PclMcSpec,
-            StructId.MC_RESULT: PclMcResult,
-        }
-        for sid, ctype in structs.items():
-            native_size = self._lib.pcl_struct_size(int(sid))
-            if native_size != ctypes.sizeof(ctype):
-                raise NativeLibraryError(
-                    f"struct layout mismatch for {ctype.__name__}: DLL {native_size} bytes, "
-                    f"ctypes {ctypes.sizeof(ctype)} bytes"
-                )
+        problems = []
+        for sid, ctype in STRUCT_CLASSES.items():
+            problems.extend(self._layout_problems(sid, ctype))
+        if problems:
+            raise NativeLibraryError(
+                "struct layout mismatch between pcl_core.dll and engine/native.py "
+                "(rebuild the DLL or fix the ctypes definitions):\n  " + "\n  ".join(problems)
+            )
+
+    def native_layout(self, struct_id: int) -> dict:
+        """Layout of a public struct as reported by the DLL (offsetof/sizeof/alignof)."""
+        out = PclFieldLayout()
+        st = self._lib.pcl_struct_field_offset(int(struct_id), 0, ctypes.byref(out))
+        if st != Status.OK:
+            raise NativeError(st, f"unknown struct id {struct_id}")
+        layout = {"size": out.struct_size, "align": out.struct_align, "fields": []}
+        for i in range(out.field_count):
+            f = PclFieldLayout()
+            st = self._lib.pcl_struct_field_offset(int(struct_id), i, ctypes.byref(f))
+            if st != Status.OK:
+                raise NativeError(st, f"field {i} of struct {struct_id}")
+            layout["fields"].append({"offset": f.field_offset, "size": f.field_size,
+                                     "kind": f.field_kind})
+        return layout
+
+    def _layout_problems(self, sid: StructId, ctype) -> list[str]:
+        name = ctype.__name__
+        if self._lib.pcl_struct_size(int(sid)) != ctypes.sizeof(ctype):
+            return [f"{name}: DLL size {self._lib.pcl_struct_size(int(sid))} bytes, "
+                    f"ctypes {ctypes.sizeof(ctype)} bytes"]
+        try:
+            native = self.native_layout(sid)
+        except NativeError as exc:
+            return [f"{name}: layout probe failed ({exc})"]
+        mine = ctypes_layout(ctype)
+        problems = []
+        if native["align"] != mine["align"]:
+            problems.append(f"{name}: DLL alignment {native['align']}, ctypes {mine['align']}")
+        if len(native["fields"]) != len(mine["fields"]):
+            problems.append(f"{name}: DLL has {len(native['fields'])} fields, "
+                            f"ctypes {len(mine['fields'])}")
+        for i, (nf, mf) in enumerate(zip(native["fields"], mine["fields"])):
+            for key in ("offset", "size", "kind"):
+                if nf[key] != mf[key]:
+                    problems.append(f"{name}.{mf['name']} (field {i}): DLL {key} {nf[key]}, "
+                                    f"ctypes {mf[key]}")
+        return problems
 
     # -- environment ---------------------------------------------------------
     def api_version(self) -> int:
@@ -1345,6 +1817,160 @@ class NativeEngine:
                                      ctypes.byref(cfg), _u64ptr(reference), _u64ptr(counts),
                                      ctypes.byref(res))
         return HistBenchResult.from_c(res, counts)
+
+
+    # -- build information ---------------------------------------------------
+    def build_info(self) -> dict:
+        """Compile-time build description (compiler, flags, CUDA architecture)."""
+        b = PclBuildInfo()
+        st = self._lib.pcl_build_info(ctypes.byref(b))
+        if st != Status.OK:
+            raise NativeError(st, "pcl_build_info failed")
+        dec = lambda x: x.decode("utf-8", errors="replace")  # noqa: E731
+        return {"api_version": b.api_version, "openmp_version": b.openmp_version,
+                "cuda_enabled": bool(b.cuda_enabled), "cuda_arch": b.cuda_arch,
+                "msvc_full_ver": b.msvc_full_ver, "nvcc_version": f"{b.nvcc_major}.{b.nvcc_minor}",
+                "debug": bool(b.debug), "build_type": dec(b.build_type),
+                "cxx_flags": dec(b.cxx_flags), "cuda_flags": dec(b.cuda_flags)}
+
+    # -- Workload 6: population fitness evaluation -------------------------
+    def popeval_generate_tables(self, n_items: int, seed: int = 0,
+                                profile: PopEvalProfile = PopEvalProfile.ONPREM,
+                                value_kind: PopEvalValueKind = PopEvalValueKind.REALISTIC,
+                                budget_phi: float = 0.05, mig_frac: float = 0.02) -> PopEvalTables:
+        """Deterministic tables + constants for (n_items, seed, profile, value_kind)."""
+        n = int(n_items)
+        if not 1 <= n <= POPEVAL_MAX_ITEMS:
+            raise NativeError(Status.INVALID_ARGUMENT, f"n_items must be in [1, 2^31-1], got {n}")
+        t = PopEvalTables(cost=np.empty((n, 3)), wlat=np.empty((n, 3)),
+                          bad=np.empty((n, 3), dtype=np.uint8), size=np.empty(n), lam=np.empty(n),
+                          current=np.empty(n, dtype=np.uint8))
+        g = PclPopEvalGenSpec(n_items=n, seed=int(seed), profile=int(profile),
+                              value_kind=int(value_kind), budget_phi=float(budget_phi),
+                              mig_frac=float(mig_frac))
+        c = PclPopEvalConstants()
+        msg = ctypes.create_string_buffer(MESSAGE_LEN)
+        st = self._lib.pcl_popeval_generate_tables(
+            ctypes.byref(g), _dptr(t.cost), _dptr(t.wlat), _u8ptr(t.bad), _dptr(t.size),
+            _dptr(t.lam), _u8ptr(t.current), ctypes.byref(c), msg, MESSAGE_LEN)
+        if st != Status.OK:
+            raise NativeError(st, msg.value.decode("utf-8", errors="replace"))
+        t.constants = popeval_constants_from_c(c)
+        return t
+
+    def popeval_generate_population(self, tables: PopEvalTables, population: int,
+                                    kind: PopulationKind = PopulationKind.UNIFORM, param: float = 0.0,
+                                    invalid_per_candidate: int = 0, seed: int = 0) -> np.ndarray:
+        """Deterministic (population, N) uint8 gene matrix."""
+        view = tables.view()
+        P = int(population)
+        genes = np.empty((max(P, 0), tables.n_items), dtype=np.uint8)
+        msg = ctypes.create_string_buffer(MESSAGE_LEN)
+        st = self._lib.pcl_popeval_generate_population(
+            ctypes.byref(view), P, int(kind), float(param), int(invalid_per_candidate), int(seed),
+            _u8ptr(genes) if genes.size else None, msg, MESSAGE_LEN)
+        if st != Status.OK:
+            raise NativeError(st, msg.value.decode("utf-8", errors="replace"))
+        return genes
+
+    def _genes(self, tables: PopEvalTables, genes) -> np.ndarray:
+        g = np.ascontiguousarray(genes, dtype=np.uint8)
+        if g.ndim != 2 or g.shape[1] != tables.n_items:
+            raise ValueError(f"genes must have shape (P, {tables.n_items}), got {g.shape}")
+        return g
+
+    def popeval_reference(self, tables: PopEvalTables, genes) -> np.ndarray:
+        """Compensated sequential reference aggregates, shape (P, 11)."""
+        g = self._genes(tables, genes)
+        view = tables.view()
+        out = np.empty((g.shape[0], POPEVAL_NUM_AGG))
+        msg = ctypes.create_string_buffer(MESSAGE_LEN)
+        st = self._lib.pcl_popeval_reference(ctypes.byref(view), _u8ptr(g) if g.size else None,
+                                             g.shape[0], _dptr(out) if out.size else None,
+                                             msg, MESSAGE_LEN)
+        if st != Status.OK:
+            raise NativeError(st, msg.value.decode("utf-8", errors="replace"))
+        return out
+
+    def popeval_derive(self, constants: dict, agg) -> tuple[np.ndarray, np.ndarray]:
+        """Objectives F (P, 3) and constraints G (P, 10) from aggregates (P, 11)."""
+        a = np.ascontiguousarray(agg, dtype=np.float64)
+        if a.ndim != 2 or a.shape[1] != POPEVAL_NUM_AGG:
+            raise ValueError(f"aggregates must have shape (P, 11), got {a.shape}")
+        P = a.shape[0]
+        F = np.empty((P, POPEVAL_NUM_OBJ))
+        G = np.empty((P, POPEVAL_NUM_CON))
+        c = popeval_constants_to_c(constants)
+        msg = ctypes.create_string_buffer(MESSAGE_LEN)
+        st = self._lib.pcl_popeval_derive(ctypes.byref(c), _dptr(a) if P else None, P,
+                                          _dptr(F) if P else None, _dptr(G) if P else None,
+                                          msg, MESSAGE_LEN)
+        if st != Status.OK:
+            raise NativeError(st, msg.value.decode("utf-8", errors="replace"))
+        return F, G
+
+    def popeval_compute(self, mode: PopEvalMode, tables: PopEvalTables, genes,
+                        spec: Optional[PclPopEvalSpec] = None, threads: int = 0) -> np.ndarray:
+        """Single untimed evaluation (P, 11). Raises NativeError on failure.
+        (API v6 Phase 1: validation only - no execution mode is implemented yet.)"""
+        g = self._genes(tables, genes)
+        s = spec if spec is not None else popeval_spec(g.shape[0])
+        if s.population != g.shape[0]:
+            raise ValueError(f"spec.population {s.population} != genes rows {g.shape[0]}")
+        view = tables.view()
+        out = np.empty((g.shape[0], POPEVAL_NUM_AGG))
+        msg = ctypes.create_string_buffer(MESSAGE_LEN)
+        st = self._lib.pcl_popeval_compute(int(mode), ctypes.byref(view), _u8ptr(g) if g.size else None,
+                                           ctypes.byref(s), int(threads),
+                                           _dptr(out) if out.size else None, msg, MESSAGE_LEN)
+        if st != Status.OK:
+            raise NativeError(st, msg.value.decode("utf-8", errors="replace"))
+        return out
+
+    def popeval_benchmark(self, mode: PopEvalMode, tables: PopEvalTables, genes,
+                          spec: Optional[PclPopEvalSpec] = None, *, repetitions: int = 15,
+                          warmup_runs: int = 1, threads: int = 0, validate: bool = True,
+                          reference: Optional[np.ndarray] = None,
+                          return_output: bool = False):
+        """Benchmarks one mode. Non-OK statuses are reported in the result.
+        (API v6 Phase 1: validation only - no execution mode is implemented yet.)"""
+        g = self._genes(tables, genes)
+        s = spec if spec is not None else popeval_spec(g.shape[0])
+        if s.population != g.shape[0]:
+            raise ValueError(f"spec.population {s.population} != genes rows {g.shape[0]}")
+        if reference is not None:
+            reference = np.ascontiguousarray(reference, dtype=np.float64)
+            if reference.shape != (g.shape[0], POPEVAL_NUM_AGG):
+                raise ValueError(f"reference must have shape ({g.shape[0]}, 11)")
+        out = np.empty((g.shape[0], POPEVAL_NUM_AGG)) if return_output else None
+        cfg = PclBenchConfig(repetitions=int(repetitions), warmup_runs=int(warmup_runs),
+                             num_threads=int(threads), validate=1 if validate else 0,
+                             rel_tol=0.0, abs_tol=0.0)
+        view = tables.view()
+        res = PclPopEvalResult()
+        self._lib.pcl_popeval_benchmark(
+            int(mode), ctypes.byref(view), _u8ptr(g) if g.size else None, ctypes.byref(s),
+            ctypes.byref(cfg), _dptr(reference) if reference is not None and reference.size else None,
+            _dptr(out) if out is not None and out.size else None, ctypes.byref(res))
+        result = PopEvalBenchResult.from_c(res)
+        return (result, out) if return_output else result
+
+    def popeval_memory_estimate(self, mode: PopEvalMode, n_items: int,
+                                spec: Optional[PclPopEvalSpec] = None, threads: int = 0,
+                                include_caller_buffers: bool = True) -> dict:
+        """Byte counts of a benchmark call (see PclPopEvalMemory). Raises NativeError
+        for invalid arguments, a size overflow, or a CUDA mode without a device."""
+        s = spec if spec is not None else popeval_spec(0)
+        m = PclPopEvalMemory()
+        st = self._lib.pcl_popeval_memory_estimate(int(mode), c_int64(int(n_items)), ctypes.byref(s),
+                                                   int(threads), 1 if include_caller_buffers else 0,
+                                                   ctypes.byref(m))
+        if st != Status.OK:
+            raise NativeError(st, "pcl_popeval_memory_estimate failed")
+        out = {name: getattr(m, name) for name, _ in PclPopEvalMemory._fields_}
+        out["host_ok"] = bool(m.host_ok)
+        out["device_ok"] = bool(m.device_ok)
+        return out
 
 
 _ENGINE: Optional[NativeEngine] = None

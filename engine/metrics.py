@@ -10,6 +10,11 @@ Definitions (all times are MEDIANS over the measured repetitions, in ms):
 No "GPU efficiency" is computed: there is no meaningful processor count P to
 divide by (CUDA cores are not independent processors comparable to CPU
 threads), so any such number would be invented.
+
+Only runs whose status is OK take part in performance comparisons. A run
+that failed validation still shows its measured timings, but it gets no
+speedup, efficiency or throughput, and it is never the speedup baseline:
+a fast wrong answer is not a speedup.
 """
 from __future__ import annotations
 
@@ -89,22 +94,28 @@ def summarize(results: Iterable[BenchResult]) -> list[dict]:
             "message": r.message,
         }
         if r.status in (Status.OK, Status.VALIDATION_FAILED) and r.compute.samples > 0:
+            # Measured timings are shown for both statuses ...
             row.update(
                 compute_median_ms=r.compute.median_ms,
                 compute_min_ms=r.compute.min_ms,
                 compute_stddev_ms=r.compute.stddev_ms,
                 end_to_end_ms=r.end_to_end.median_ms,
+            )
+            if is_cuda:
+                # A phase with no samples did not happen (e.g. Monte Carlo has no
+                # input upload) - show it as absent, not as a measured 0 ms.
+                row.update(h2d_ms=r.h2d.median_ms if r.h2d.samples > 0 else None,
+                           d2h_ms=r.d2h.median_ms if r.d2h.samples > 0 else None)
+        if r.status == Status.OK and r.compute.samples > 0:
+            # ... but only validated (OK) runs are compared for performance.
+            row.update(
                 gflops=getattr(r, "gflops", None),
                 throughput_gbs=getattr(r, "throughput_gbs", None),
                 throughput_melems=getattr(r, "throughput_melems", None),
                 speedup=speedup(t_seq, r.end_to_end.median_ms),
             )
             if is_cuda:
-                # A phase with no samples did not happen (e.g. Monte Carlo has no
-                # input upload) - show it as absent, not as a measured 0 ms.
-                row.update(h2d_ms=r.h2d.median_ms if r.h2d.samples > 0 else None,
-                           d2h_ms=r.d2h.median_ms if r.d2h.samples > 0 else None,
-                           kernel_speedup=speedup(t_seq, r.compute.median_ms))
+                row["kernel_speedup"] = speedup(t_seq, r.compute.median_ms)
             if int(r.mode) == _OPENMP:
                 row["efficiency"] = parallel_efficiency(row["speedup"], r.threads_used)
         rows.append(row)

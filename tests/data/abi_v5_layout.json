@@ -1,0 +1,1048 @@
+{
+ "api_version": 5,
+ "source_commit": "6dc9ba12089d585652c8627bd66bd46f6ba884e1",
+ "compiler": "MSVC 19.39.33523 x64 (/std:c++17)",
+ "method": "offsetof/sizeof/alignof of every field, compiled against core/include/pcl_api.h at the source commit; cross-checked field by field against the v5 ctypes classes in engine/native.py and against pcl_struct_size() of the v5 pcl_core.dll",
+ "field_kinds": {
+  "0": "scalar",
+  "1": "pointer",
+  "2": "array",
+  "3": "nested struct"
+ },
+ "structs": [
+  {
+   "id": 0,
+   "name": "PclBenchConfig",
+   "size": 32,
+   "align": 8,
+   "fields": [
+    {
+     "name": "repetitions",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "num_threads",
+     "offset": 8,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validate",
+     "offset": 12,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "rel_tol",
+     "offset": 16,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "abs_tol",
+     "offset": 24,
+     "size": 8,
+     "kind": 0
+    }
+   ]
+  },
+  {
+   "id": 1,
+   "name": "PclMatmulResult",
+   "size": 552,
+   "align": 8,
+   "fields": [
+    {
+     "name": "status",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mode",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "m",
+     "offset": 8,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "n",
+     "offset": 12,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "k",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "threads_used",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_x",
+     "offset": 24,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_y",
+     "offset": 28,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_x",
+     "offset": 32,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_y",
+     "offset": 36,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validated",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "valid",
+     "offset": 48,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mismatches",
+     "offset": 52,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "max_abs_error",
+     "offset": 56,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "max_rel_error",
+     "offset": 64,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "rel_tol_used",
+     "offset": 72,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "abs_tol_used",
+     "offset": 80,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "setup_ms",
+     "offset": 88,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "gflops",
+     "offset": 96,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "compute",
+     "offset": 104,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "h2d",
+     "offset": 152,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "d2h",
+     "offset": 200,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "end_to_end",
+     "offset": 248,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "message",
+     "offset": 296,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "name": "PclDeviceInfo",
+   "size": 576,
+   "align": 8,
+   "fields": [
+    {
+     "name": "available",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "device_count",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "device_index",
+     "offset": 8,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "cc_major",
+     "offset": 12,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "cc_minor",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "multiprocessors",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "max_threads_per_block",
+     "offset": 24,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "shared_mem_per_block",
+     "offset": 28,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "runtime_version",
+     "offset": 32,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "driver_version",
+     "offset": 36,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "reserved",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "total_mem_mb",
+     "offset": 48,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "free_mem_mb",
+     "offset": 56,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "name",
+     "offset": 64,
+     "size": 256,
+     "kind": 2
+    },
+    {
+     "name": "message",
+     "offset": 320,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "name": "PclReduceResult",
+   "size": 544,
+   "align": 8,
+   "fields": [
+    {
+     "name": "status",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mode",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "n",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "threads_used",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_size",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_size",
+     "offset": 24,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "kernel_launches",
+     "offset": 28,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 32,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validated",
+     "offset": 36,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "valid",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "reserved",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "sum",
+     "offset": 48,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "reference_sum",
+     "offset": 56,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "abs_error",
+     "offset": 64,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "tolerance",
+     "offset": 72,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "setup_ms",
+     "offset": 80,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "throughput_gbs",
+     "offset": 88,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "compute",
+     "offset": 96,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "h2d",
+     "offset": 144,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "d2h",
+     "offset": 192,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "end_to_end",
+     "offset": 240,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "message",
+     "offset": 288,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "name": "PclTimingStats",
+   "size": 48,
+   "align": 8,
+   "fields": [
+    {
+     "name": "median_ms",
+     "offset": 0,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "min_ms",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "max_ms",
+     "offset": 16,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "mean_ms",
+     "offset": 24,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "stddev_ms",
+     "offset": 32,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "samples",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "reserved",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "PclHistSpec",
+   "size": 16,
+   "align": 4,
+   "fields": [
+    {
+     "name": "bins",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "min_value",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "max_value",
+     "offset": 8,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "reserved",
+     "offset": 12,
+     "size": 4,
+     "kind": 0
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "name": "PclHistResult",
+   "size": 568,
+   "align": 8,
+   "fields": [
+    {
+     "name": "status",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mode",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "n",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "bins",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "min_value",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "max_value",
+     "offset": 24,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "threads_used",
+     "offset": 28,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_size",
+     "offset": 32,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_size",
+     "offset": 36,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "kernel_launches",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "shared_mem_bytes",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "replicas",
+     "offset": 48,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "bin_windows",
+     "offset": 52,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 56,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validated",
+     "offset": 60,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "valid",
+     "offset": 64,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mismatched_bins",
+     "offset": 68,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "total_count",
+     "offset": 72,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "out_of_range",
+     "offset": 80,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "max_bin_count",
+     "offset": 88,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "reserved64",
+     "offset": 96,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "setup_ms",
+     "offset": 104,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "throughput_melems",
+     "offset": 112,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "compute",
+     "offset": 120,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "h2d",
+     "offset": 168,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "d2h",
+     "offset": 216,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "end_to_end",
+     "offset": 264,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "message",
+     "offset": 312,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "name": "PclSortResult",
+   "size": 552,
+   "align": 8,
+   "fields": [
+    {
+     "name": "status",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mode",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "n",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "threads_used",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "chunks",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "merge_rounds",
+     "offset": 24,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_size",
+     "offset": 28,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_size",
+     "offset": 32,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "passes",
+     "offset": 36,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "bits_per_pass",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "kernel_launches",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 48,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validated",
+     "offset": 52,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "valid",
+     "offset": 56,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "matches_reference",
+     "offset": 60,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "is_sorted",
+     "offset": 64,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "is_permutation",
+     "offset": 68,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mismatches",
+     "offset": 72,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "first_mismatch",
+     "offset": 80,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "setup_ms",
+     "offset": 88,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "throughput_melems",
+     "offset": 96,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "compute",
+     "offset": 104,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "h2d",
+     "offset": 152,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "d2h",
+     "offset": 200,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "end_to_end",
+     "offset": 248,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "message",
+     "offset": 296,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "name": "PclMcSpec",
+   "size": 24,
+   "align": 8,
+   "fields": [
+    {
+     "name": "samples",
+     "offset": 0,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "seed",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "cuda_block_size",
+     "offset": 16,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "cuda_grid_size",
+     "offset": 20,
+     "size": 4,
+     "kind": 0
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "name": "PclMcResult",
+   "size": 552,
+   "align": 8,
+   "fields": [
+    {
+     "name": "status",
+     "offset": 0,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "mode",
+     "offset": 4,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "samples",
+     "offset": 8,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "seed",
+     "offset": 16,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "inside",
+     "offset": 24,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "reference_inside",
+     "offset": 32,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "threads_used",
+     "offset": 40,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "block_size",
+     "offset": 44,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "grid_size",
+     "offset": 48,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "warmup_runs",
+     "offset": 52,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "validated",
+     "offset": 56,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "valid",
+     "offset": 60,
+     "size": 4,
+     "kind": 0
+    },
+    {
+     "name": "pi_estimate",
+     "offset": 64,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "abs_error",
+     "offset": 72,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "std_error",
+     "offset": 80,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "setup_ms",
+     "offset": 88,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "throughput_msamples",
+     "offset": 96,
+     "size": 8,
+     "kind": 0
+    },
+    {
+     "name": "compute",
+     "offset": 104,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "h2d",
+     "offset": 152,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "d2h",
+     "offset": 200,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "end_to_end",
+     "offset": 248,
+     "size": 48,
+     "kind": 3
+    },
+    {
+     "name": "message",
+     "offset": 296,
+     "size": 256,
+     "kind": 2
+    }
+   ]
+  }
+ ]
+}

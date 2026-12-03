@@ -74,6 +74,9 @@ Launch the interactive dashboard **from the repository root**, then open http://
 All five computational workloads are implemented, tested and benchmarked on an NVIDIA GeForce RTX 3050 Laptop GPU.
 They can be run from the command line, from Python, or from the interactive multipage Streamlit dashboard.
 
+Workload 6 (population fitness evaluation, modelled on TierMind) is in progress. Phase 1 is in place: API v6, deterministic generators, the sequential reference, derived objectives/constraints, memory estimation and ABI layout checks.
+Its OpenMP and CUDA modes are not implemented yet. See [docs/workload6_spec.md](docs/workload6_spec.md).
+
 The rest of this document describes the architecture, each algorithm, the benchmarking methodology and the measured results in detail.
 
 ---
@@ -117,31 +120,40 @@ D:\PAGP
 │   │   ├── monte_carlo_sequential.cpp
 │   │   ├── monte_carlo_openmp.cpp    reduction(+:inside)
 │   │   └── monte_carlo_cuda.cu       Grid-stride kernel, shuffle reduction, one atomic per block
+│   ├── algorithms\popeval\       Workload 6 (Phase 1): generators, reference, derive, spec + memory
 │   ├── bindings\
 │   │   ├── api_helpers.h         Shared helpers for the binding files
 │   │   ├── pcl_api.cpp           extern "C": environment, inputs, matrix multiplication
 │   │   ├── pcl_api_reduction.cpp extern "C": reduction
 │   │   ├── pcl_api_histogram.cpp extern "C": histogram
 │   │   ├── pcl_api_sorting.cpp   extern "C": sorting
-│   │   └── pcl_api_monte_carlo.cpp extern "C": Monte Carlo pi
-│   └── tools\                    pcl_selftest.exe (uses only the public API)
+│   │   ├── pcl_api_monte_carlo.cpp extern "C": Monte Carlo pi
+│   │   ├── pcl_api_popeval.cpp   extern "C": population evaluation (Workload 6)
+│   │   └── pcl_api_layout.cpp    extern "C": struct field layouts, build info
+│   └── tools\                    pcl_selftest.exe (public API only), pcl_unittest.exe (internals)
 │       ├── selftest_common.h     Options + pass/fail bookkeeping
 │       ├── pcl_selftest.cpp      main() + matrix multiplication tests/benchmarks
 │       ├── selftest_reduction.cpp  Reduction tests/benchmarks
 │       ├── selftest_histogram.cpp  Histogram tests/benchmarks
 │       ├── selftest_sorting.cpp    Sorting tests/benchmarks
-│       └── selftest_monte_carlo.cpp  Monte Carlo tests/benchmarks
+│       ├── selftest_monte_carlo.cpp  Monte Carlo tests/benchmarks
+│       ├── selftest_popeval.cpp  Workload 6 correctness checks
+│       └── pcl_unittest.cpp      Checked math, quartiles, spec resolution, memory formulas
 ├── engine\                       Python orchestration layer
 │   ├── native.py                 ctypes structs + safe wrappers around pcl_core.dll
 │   ├── runner.py                 Experiment runner (inputs -> reference -> all modes) + CLI
-│   └── metrics.py                Speedup / efficiency / table formatting (all problems)
+│   ├── metrics.py                Speedup / efficiency / table formatting (all problems)
+│   └── popeval.py                Workload 6 int64 oracle + aggregate comparator
 ├── tests\
 │   ├── test_matmul_native.py     pytest: matrix multiplication (NumPy float64 reference)
 │   ├── test_reduction_native.py  pytest: reduction (math.fsum reference, hidden-GPU test)
 │   ├── test_histogram_native.py  pytest: histogram (NumPy edge/searchsorted reference, hidden-GPU test)
 │   ├── test_sorting_native.py    pytest: sorting (np.sort + Counter references, hidden-GPU test)
 │   ├── test_monte_carlo_native.py pytest: Monte Carlo (NumPy re-implementation of the generator)
-│   └── test_dashboard_helpers.py pytest: dashboard helpers + Streamlit AppTest of every page
+│   ├── test_dashboard_helpers.py pytest: dashboard helpers + Streamlit AppTest of every page
+│   ├── test_metrics_summarize.py pytest: failed runs excluded from speedups
+│   ├── test_popeval_*.py         pytest: Workload 6 ABI, generators, reference, validation
+│   └── data\abi_v5_layout.json   Golden v5 struct layouts
 ├── dashboard\                    Streamlit dashboard (section 14)
 │   ├── app.py                    Entry point: theme, navigation, sidebar status
 │   ├── pages\                    01_Overview … 06_About
@@ -211,7 +223,7 @@ Self-test (correctness for all sizes and modes, then benchmarks):
 ```
 
 Options:
-* `--only all|matmul|reduction|histogram|sorting|monte_carlo`
+* `--only all|matmul|reduction|histogram|sorting|monte_carlo|popeval` (`popeval`: correctness checks only, no benchmarks yet)
 * `--no-bench`
 * `--bench-sizes 512,1024,2048` (matrix multiplication)
 * `--reduce-sizes 1000,10000,100000,1000000,10000000` (reduction)
@@ -911,9 +923,9 @@ All results were valid, and the conclusions of the earlier phases are unchanged.
 
 ## 12. C API summary
 
-`PCL_API_VERSION` is 5.
+`PCL_API_VERSION` is 6.
 Policy: existing functions and struct layouts are never changed. New functionality gets new functions and structs, and the version is bumped.
-The Python bindings refuse to load a DLL with a different version or different struct sizes.
+The Python bindings refuse to load a DLL with a different version, or with any struct whose size, alignment, field count, or field offsets/sizes/kinds differ from the ctypes definitions; the error names the field.
 
 Phase 2 added:
 
@@ -955,6 +967,21 @@ Phase 5 added:
 | `pcl_mc_sample` | The generator: coordinates and inside flag of one sample (for independent checks) |
 | `pcl_mc_compute` | One untimed count for a `PclMcSpec { samples, seed, cuda_block_size, cuda_grid_size }` |
 | `pcl_mc_benchmark` | Timed count, validated exactly against the reference count, with π estimate, \|error\| and SE, filling a `PclMcResult` |
+
+API v6 (Workload 6, Phase 1) added:
+
+| Function | Purpose |
+|---|---|
+| `pcl_struct_field_offset` | Offset, size and kind of each field, plus struct size, alignment and field count |
+| `pcl_build_info` | API/OpenMP versions, CUDA arch, MSVC/nvcc versions, build type and flags |
+| `pcl_popeval_generate_tables` | Deterministic realistic (TierMind-style) or exact-integer tables + constants |
+| `pcl_popeval_generate_population` | Deterministic populations (uniform, near-current, single-tier), optional invalid genes |
+| `pcl_popeval_reference` | Sequential, compensated reference of the 11 raw aggregates |
+| `pcl_popeval_derive` | Objectives F and constraints G from the aggregates |
+| `pcl_popeval_memory_estimate` | Overflow-checked host/device memory estimate against the limits |
+| `pcl_popeval_compute` / `_benchmark` | Argument, spec, limit and memory validation only; execution modes come in Phase 2 |
+
+`pcl_unittest.exe` tests internal helpers that are not in the public API. The full specification is in [docs/workload6_spec.md](docs/workload6_spec.md).
 
 ## 13. Error codes
 
