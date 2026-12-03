@@ -1,16 +1,28 @@
 // pcl_api_popeval.cpp - extern "C" entry points of Workload 6 (population
 // fitness evaluation), API v6.
 //
-// Phase 1 implements the generators, the reference, derive and the memory
-// estimate. pcl_popeval_compute / pcl_popeval_benchmark validate everything
+// pcl_popeval_compute / pcl_popeval_benchmark first validate everything
 // (arguments, limits, spec, exact-validation qualification, backend
-// availability, memory) but no execution mode exists yet: valid calls with a
-// non-empty population return PCL_ERR_INVALID_ARGUMENT "not implemented yet".
+// availability, memory) and then run the requested mode. Execution modes
+// that are not implemented yet report PCL_ERR_INVALID_ARGUMENT
+// "not implemented yet" after the validation.
+//
+// Benchmark protocol (all modes):
+//   * warm-up runs are executed but never recorded;
+//   * every MEASURED run's output is compared with the reference (untimed,
+//     after the run), so a non-deterministic failure in any run is caught:
+//     validated_runs counts the compared runs and first_failed_run is the
+//     index of the first measured run that failed (-1 if none);
+//   * a failed validation keeps all timings (status VALIDATION_FAILED);
+//   * out_agg (optional) receives the output of the last measured run.
 #include "pcl_api.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <exception>
 #include <new>
 #include <string>
+#include <vector>
 
 #include "api_helpers.h"
 #include "common.h"
@@ -102,7 +114,77 @@ PclStatus prepare_run(int32_t mode, const PclPopEvalTables* tables, const uint8_
 
 std::string not_implemented(int32_t mode) {
     return "popeval mode " + std::to_string(mode) + " (" + pcl_mode_string(mode) +
-           ") is not implemented yet (Workload 6 Phase 1 provides validation only)";
+           ") is not implemented yet";
+}
+
+bool mode_implemented(int32_t mode) {
+    return mode == PCL_MODE_SEQUENTIAL;
+}
+
+// Per-run validation of the measured runs of one benchmark.
+struct RunValidator {
+    const double* ref = nullptr;   // nullptr: validation disabled
+    int32_t population = 0;
+    int64_t n_items = 0;
+    bool    exact = false;
+    int32_t validated_runs = 0;
+    int32_t first_failed_run = -1;
+    double  max_error_ratio = 0.0;
+    pe::Comparison first_failure;
+
+    void check(const double* out, int run) {
+        if (ref == nullptr) return;
+        const pe::Comparison c = pe::compare_aggregates(out, ref, population, n_items, exact);
+        ++validated_runs;
+        if (c.max_error_ratio > max_error_ratio) max_error_ratio = c.max_error_ratio;
+        if (!c.valid && first_failed_run < 0) {
+            first_failed_run = run;
+            first_failure = c;
+        }
+    }
+
+    std::string failure_message() const {
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+                      "validation failed in measured run %d: %lld mismatching aggregate(s), first "
+                      "%s of candidate %d (%s comparison, max error ratio %.3g)",
+                      first_failed_run, static_cast<long long>(first_failure.mismatches),
+                      pe::aggregate_name(first_failure.first_aggregate),
+                      first_failure.first_candidate, exact ? "bit-exact" : "error-bound",
+                      max_error_ratio);
+        return buf;
+    }
+};
+
+// Scratch memory of one CPU execution (allocated before timing).
+struct CpuWorkspace {
+    std::vector<double> omp_rows;   // item-parallel partials: threads * P * 11
+};
+
+PclStatus prepare_cpu_workspace(int32_t mode, const PclPopEvalSpec& r, int32_t threads,
+                                CpuWorkspace& ws) {
+    if (mode == PCL_MODE_OPENMP && r.omp_strategy == 2)
+        ws.omp_rows.assign(static_cast<std::size_t>(threads) * static_cast<std::size_t>(r.population) *
+                               pe::kAgg, 0.0);
+    return PCL_OK;
+}
+
+// One execution of a CPU mode.
+PclStatus run_cpu(int32_t mode, const PclPopEvalTables& t, const uint8_t* genes,
+                  const PclPopEvalSpec& r, int32_t threads, CpuWorkspace& ws, double* out,
+                  int32_t* threads_used) {
+    if (mode == PCL_MODE_SEQUENTIAL) {
+        pe::evaluate_sequential(t, genes, r.population, out);
+        *threads_used = 1;
+        return PCL_OK;
+    }
+    (void)threads;
+    (void)ws;
+    return PCL_ERR_INVALID_ARGUMENT;
+}
+
+void fill_quartiles(PclTimingQuartiles& q, const std::vector<double>& samples) {
+    q = compute_quartiles(samples);
 }
 
 }  // namespace
@@ -177,6 +259,17 @@ PCL_API int32_t pcl_popeval_compute(int32_t mode, const PclPopEvalTables* tables
             return report(message, message_len, PCL_OK, "empty population: nothing to evaluate");
         if (out_agg == nullptr)
             return report(message, message_len, PCL_ERR_INVALID_ARGUMENT, "null output pointer");
+        if (!mode_implemented(mode))
+            return report(message, message_len, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+        const int32_t threads = default_threads(num_threads);
+        if (!api::is_cuda_mode(mode)) {
+            CpuWorkspace ws;
+            prepare_cpu_workspace(mode, resolved, threads, ws);
+            int32_t used = 0;
+            s = run_cpu(mode, *tables, genes, resolved, threads, ws, out_agg, &used);
+            return report(message, message_len, s,
+                          s == PCL_OK ? "ok" : "OpenMP is not available in this build; refusing to run serially");
+        }
         return report(message, message_len, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
     } catch (const std::bad_alloc&) {
         return report(message, message_len, PCL_ERR_OUT_OF_MEMORY, "host allocation failed");
@@ -189,8 +282,6 @@ PCL_API int32_t pcl_popeval_benchmark(int32_t mode, const PclPopEvalTables* tabl
                                       const uint8_t* genes, const PclPopEvalSpec* spec,
                                       const PclBenchConfig* cfg, const double* reference_agg,
                                       double* out_agg, PclPopEvalResult* result) {
-    (void)reference_agg;
-    (void)out_agg;
     if (result == nullptr) return PCL_ERR_INVALID_ARGUMENT;
     api::init_result(result, mode);
     result->first_failed_run = -1;
@@ -215,7 +306,79 @@ PCL_API int32_t pcl_popeval_benchmark(int32_t mode, const PclPopEvalTables* tabl
         result->exact = resolved.exact_validation;
         if (resolved.population == 0)
             return finish(result, PCL_OK, "empty population: nothing to evaluate (no timings)");
-        return finish(result, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+        if (!mode_implemented(mode))
+            return finish(result, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+
+        const int32_t P = resolved.population;
+        const int64_t n = tables->n_items;
+        const std::size_t agg_count = static_cast<std::size_t>(P) * pe::kAgg;
+        std::vector<double> own_out;
+        double* out = out_agg;
+        if (out == nullptr) {
+            own_out.assign(agg_count, 0.0);
+            out = own_out.data();
+        }
+
+        // Reference (untimed): the caller's, or the compensated reference.
+        RunValidator v;
+        std::vector<double> own_ref;
+        if (cfg->validate) {
+            if (reference_agg != nullptr) {
+                v.ref = reference_agg;
+            } else {
+                own_ref.assign(agg_count, 0.0);
+                pe::reference(*tables, genes, P, own_ref.data());
+                v.ref = own_ref.data();
+            }
+        }
+        v.population = P;
+        v.n_items = n;
+        v.exact = resolved.exact_validation == 1;
+        const int32_t threads = default_threads(cfg->num_threads);
+        result->block_size = api::is_cuda_mode(mode) ? resolved.cuda_block_size : 0;
+        result->grid_size = api::is_cuda_mode(mode) ? resolved.grid_items : 0;
+
+        std::vector<double> compute_ms, e2e_ms;
+        if (!api::is_cuda_mode(mode)) {
+            CpuWorkspace ws;
+            prepare_cpu_workspace(mode, resolved, threads, ws);
+            int32_t used = 0;
+            compute_ms.reserve(static_cast<std::size_t>(cfg->repetitions));
+            for (int r = 0; r < cfg->warmup_runs + cfg->repetitions; ++r) {
+                const auto t0 = Clock::now();
+                const PclStatus rs = run_cpu(mode, *tables, genes, resolved, threads, ws, out, &used);
+                const auto t1 = Clock::now();
+                if (rs != PCL_OK)
+                    return finish(result, rs, "OpenMP is not available in this build; refusing to run serially");
+                if (r < cfg->warmup_runs) continue;
+                compute_ms.push_back(elapsed_ms(t0, t1));
+                v.check(out, r - cfg->warmup_runs);
+            }
+            result->threads_used = used;
+            result->compute = compute_stats(compute_ms);
+            result->end_to_end = result->compute;   // no transfers on the CPU
+            result->h2d = empty_stats();
+            result->d2h = empty_stats();
+            e2e_ms = compute_ms;
+        } else {
+            return finish(result, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+        }
+        fill_quartiles(result->compute_q, compute_ms);
+        fill_quartiles(result->end_to_end_q, e2e_ms);
+        if (result->compute.median_ms > 0.0)
+            result->throughput_mitems = static_cast<double>(P) * static_cast<double>(n) /
+                                        (result->compute.median_ms * 1e-3) / 1e6;
+
+        if (!cfg->validate) return finish(result, PCL_OK, "ok (not validated)");
+        result->validated = 1;
+        result->validated_runs = v.validated_runs;
+        result->first_failed_run = v.first_failed_run;
+        result->max_error_ratio = v.max_error_ratio;
+        result->valid = v.first_failed_run < 0 ? 1 : 0;
+        if (!result->valid) return finish(result, PCL_ERR_VALIDATION_FAILED, v.failure_message());
+        return finish(result, PCL_OK, std::string("ok (") + (v.exact ? "bit-exact" : "error-bound") +
+                                          " validation of " + std::to_string(v.validated_runs) +
+                                          " measured runs)");
     } catch (const std::bad_alloc&) {
         return finish(result, PCL_ERR_OUT_OF_MEMORY, "host allocation failed");
     } catch (const std::exception& e) {

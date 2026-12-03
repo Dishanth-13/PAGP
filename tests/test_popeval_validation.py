@@ -1,10 +1,10 @@
-"""Workload 6 Phase 1: spec / input validation, backend availability, the
-memory estimate and resource checks, and the native test programs.
+"""Workload 6: spec / input validation, backend availability, the memory
+estimate and resource checks, and the native test programs.
 
-In Phase 1 no execution mode exists: pcl_popeval_compute / _benchmark run
-every check and then report "not implemented yet" for a non-empty
-population. These tests pin the checks (and their order) that later phases
-build on.
+pcl_popeval_compute / _benchmark run every check first; an execution mode
+that is not implemented yet then reports "not implemented yet". A call that
+passed every check therefore either runs (OK) or reports "not implemented
+yet" - see accepted(). These tests pin the checks and their order.
 
 Run:  python -m pytest tests -v
 """
@@ -24,6 +24,15 @@ from engine.native import (NativeError, PopEvalMode, PopEvalValueKind, Status, l
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "build" / "bin"
 SEED = 20251201
+# Execution modes implemented so far.
+IMPLEMENTED = {PopEvalMode.SEQUENTIAL}
+
+
+def accepted(mode, st, msg):
+    """The call passed every check: it ran, or the mode is not implemented yet."""
+    if mode in IMPLEMENTED:
+        return st == Status.OK
+    return st == Status.INVALID_ARGUMENT and "not implemented yet" in msg
 
 
 @pytest.fixture(scope="module")
@@ -51,18 +60,17 @@ def _status(eng, mode, t, g, spec):
     return Status.OK, ""
 
 
-def test_modes_validate_then_report_not_implemented(eng, data, cuda_available):
+def test_modes_validate_then_run(eng, data, cuda_available):
     t, g = data
     for mode in PopEvalMode:
         st, msg = _status(eng, mode, t, g, popeval_spec(4))
         if mode.is_cuda and not cuda_available:
             assert st == Status.CUDA_UNAVAILABLE
-        else:
-            assert st == Status.INVALID_ARGUMENT and "not implemented yet" in msg, (mode, msg)
-        r = eng.popeval_benchmark(mode, t, g)
-        assert r.status == st and r.compute.samples == 0
-        if st == Status.INVALID_ARGUMENT:
-            assert r.host_bytes > 0 and r.resolved["population"] == 4
+            continue
+        assert accepted(mode, st, msg), (mode, st, msg)
+        r = eng.popeval_benchmark(mode, t, g, repetitions=3, warmup_runs=1)
+        assert r.status == st and r.host_bytes > 0 and r.resolved["population"] == 4
+        assert r.compute.samples == (3 if mode in IMPLEMENTED else 0)
 
 
 def test_empty_population(eng, data, cuda_available):
@@ -138,11 +146,11 @@ def test_spec_accepts_explicit_s0_values_and_non_power_of_two_blocks(eng, data, 
         pytest.skip("CUDA not available")
     t, g = data
     s0 = dict(gene_bytes=4, tables=2, cand_tile=1, layout=1, block_reduce=1, final_reduce=1)
-    _, msg = _status(eng, PopEvalMode.CUDA_BASIC, t, g, popeval_spec(4, **s0))
-    assert "not implemented" in msg
+    st, msg = _status(eng, PopEvalMode.CUDA_BASIC, t, g, popeval_spec(4, **s0))
+    assert accepted(PopEvalMode.CUDA_BASIC, st, msg), msg
     for b in (32, 96, 160, 1024):
-        _, msg = _status(eng, PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(4, cuda_block_size=b))
-        assert "not implemented" in msg, b
+        st, msg = _status(eng, PopEvalMode.CUDA_OPTIMIZED, t, g, popeval_spec(4, cuda_block_size=b))
+        assert accepted(PopEvalMode.CUDA_OPTIMIZED, st, msg), (b, msg)
 
 
 def test_reserved_and_population_limits(eng, data):
@@ -165,8 +173,8 @@ def test_reserved_and_population_limits(eng, data):
 
 def test_exact_validation_requires_qualifying_tables(eng, data):
     t, g = data
-    _, msg = _status(eng, PopEvalMode.SEQUENTIAL, t, g, popeval_spec(4, exact_validation=1))
-    assert "not implemented" in msg                      # exact tables qualify
+    st, msg = _status(eng, PopEvalMode.SEQUENTIAL, t, g, popeval_spec(4, exact_validation=1))
+    assert accepted(PopEvalMode.SEQUENTIAL, st, msg), msg      # exact tables qualify
     real = eng.popeval_generate_tables(1000, SEED, value_kind=PopEvalValueKind.REALISTIC)
     st, msg = _status(eng, PopEvalMode.SEQUENTIAL, real, g, popeval_spec(4, exact_validation=1))
     assert st == Status.INVALID_ARGUMENT and "integer" in msg
@@ -295,7 +303,8 @@ print(json.dumps(out))
     assert out["available"] is False
     assert out["cuda_basic"] == out["cuda_optimized"] == "CUDA_UNAVAILABLE"
     assert out["cuda_basic_empty"] == out["cuda_optimized_empty"] == "CUDA_UNAVAILABLE"
-    assert out["sequential"] == out["openmp"] == "INVALID_ARGUMENT"     # validated; not implemented
+    for m in (PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP):           # CPU modes unaffected
+        assert out[m.label] == ("OK" if m in IMPLEMENTED else "INVALID_ARGUMENT"), m
     assert out["sequential_empty"] == out["openmp_empty"] == "OK"
     assert out["estimate"] == "CUDA_UNAVAILABLE"
     exe = BIN / "pcl_selftest.exe"

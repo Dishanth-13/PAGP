@@ -3,7 +3,10 @@
 #include "popeval.h"
 
 #include <cmath>
+#include <cstring>
 #include <limits>
+
+#include "common.h"
 
 namespace pcl::popeval {
 
@@ -187,6 +190,50 @@ void derive(const PclPopEvalConstants& c, const double* agg, int32_t population,
                    : -1.0;
         g[9] = a[PCL_AGG_INVALID];
     }
+}
+
+const char* aggregate_name(int a) {
+    static const char* const kNames[kAgg] = {"STORAGE", "WLAT", "MOVED", "GB0", "GB1", "GB2",
+                                             "IOPS0", "IOPS1", "IOPS2", "CRIT", "INVALID"};
+    return (a >= 0 && a < kAgg) ? kNames[a] : "?";
+}
+
+Comparison compare_aggregates(const double* got, const double* ref, int32_t population,
+                              int64_t n_items, bool exact) {
+    Comparison c;
+    const std::size_t n = static_cast<std::size_t>(n_items);
+    for (int32_t p = 0; p < population; ++p) {
+        for (int a = 0; a < kAgg; ++a) {
+            const int64_t idx = static_cast<int64_t>(p) * kAgg + a;
+            const double g = got[idx];
+            const double r = ref[idx];
+            bool ok;
+            if (exact) {
+                uint64_t gb = 0, rb = 0;
+                std::memcpy(&gb, &g, sizeof(gb));
+                std::memcpy(&rb, &r, sizeof(rb));
+                ok = gb == rb;
+            } else if (!std::isfinite(g) || !std::isfinite(r)) {
+                ok = false;
+                c.max_error_ratio = std::numeric_limits<double>::infinity();
+            } else if (a == PCL_AGG_CRIT || a == PCL_AGG_INVALID) {
+                ok = g == r;
+            } else {
+                const double d = std::fabs(g - r);
+                const double bound = reduction_error_bound(n, std::fabs(r));
+                const double ratio = bound > 0.0 ? d / bound
+                                                 : (d > 0.0 ? std::numeric_limits<double>::infinity() : 0.0);
+                if (ratio > c.max_error_ratio) c.max_error_ratio = ratio;
+                ok = d <= bound;
+            }
+            if (!ok) {
+                if (c.valid) { c.first_candidate = p; c.first_aggregate = a; }
+                c.valid = false;
+                ++c.mismatches;
+            }
+        }
+    }
+    return c;
 }
 
 }  // namespace pcl::popeval

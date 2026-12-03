@@ -856,8 +856,8 @@ PCL_API int32_t pcl_popeval_reference(const PclPopEvalTables* tables, const uint
                                       char* message, int32_t message_len);
 
 /* Single, untimed evaluation in `mode` (out_agg: P*11 doubles).
- * API v6 / Phase 1: arguments, limits and the spec are fully validated, but
- * no execution mode is implemented yet; valid calls return
+ * Arguments, limits, the spec, backend availability and memory are fully
+ * validated first. A mode that is not implemented in this build returns
  * PCL_ERR_INVALID_ARGUMENT with "mode ... is not implemented yet". */
 PCL_API int32_t pcl_popeval_compute(int32_t mode, const PclPopEvalTables* tables,
                                     const uint8_t* genes, const PclPopEvalSpec* spec,
@@ -865,7 +865,12 @@ PCL_API int32_t pcl_popeval_compute(int32_t mode, const PclPopEvalTables* tables
                                     char* message, int32_t message_len);
 
 /* Benchmarks one mode (reference_agg / out_agg may be NULL).
- * API v6 / Phase 1: validation only, as for pcl_popeval_compute. */
+ *   cfg->validate = 1: every measured run is compared with reference_agg (or,
+ *   if NULL, the internal compensated reference), bit-exactly when
+ *   spec->exact_validation = 1, else within the reduction error bound;
+ *   cfg->rel_tol / abs_tol are unused. out_agg receives the last measured
+ *   run's aggregates. Returns result->status (VALIDATION_FAILED keeps the
+ *   timings). */
 PCL_API int32_t pcl_popeval_benchmark(int32_t mode, const PclPopEvalTables* tables,
                                       const uint8_t* genes, const PclPopEvalSpec* spec,
                                       const PclBenchConfig* cfg, const double* reference_agg,

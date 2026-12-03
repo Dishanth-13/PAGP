@@ -4,10 +4,11 @@
 // placed on K = 3 storage tiers, a population of P candidate placements, and
 // 11 raw aggregates per candidate (see pcl_api.h and docs/workload6_spec.md).
 //
-// Phase 1 contents: input validation, spec resolution, memory estimation,
-// deterministic generators, the compensated sequential reference and the
-// host-side derivation of objectives / constraints. No execution mode
-// (sequential / OpenMP / CUDA kernels) is implemented here yet.
+// Contents: input validation, spec resolution, memory estimation,
+// deterministic generators, the compensated sequential reference, the
+// host-side derivation of objectives / constraints, the aggregate comparator
+// and the CPU execution modes (sequential, OpenMP). The CUDA modes are
+// declared in popeval_cuda.h.
 #pragma once
 
 #include <cmath>
@@ -111,5 +112,41 @@ void reference(const PclPopEvalTables& t, const uint8_t* genes, int32_t populati
 // F: P * 3, G: P * 10 (formulas in pcl_api.h). Constants must be validated.
 void derive(const PclPopEvalConstants& c, const double* agg, int32_t population,
             double* F, double* G);
+
+// ----------------------------------------------------------- comparator
+// Validation rule of docs/workload6_spec.md section 3:
+//   exact: the uint64 bit patterns of all 11 aggregates are equal;
+//   bound: CRIT / INVALID equal, every floating aggregate finite and within
+//          reduction_error_bound(N, |ref|) (all terms are >= 0, so |ref| is
+//          the sum of the absolute values of the terms).
+struct Comparison {
+    bool    valid = true;
+    int64_t mismatches = 0;
+    int32_t first_candidate = -1;
+    int32_t first_aggregate = -1;
+    double  max_error_ratio = 0.0;   // max |got - ref| / bound (bound mode)
+};
+Comparison compare_aggregates(const double* got, const double* ref, int32_t population,
+                              int64_t n_items, bool exact);
+const char* aggregate_name(int a);
+
+// ------------------------------------------------------------ CPU modes
+// Plain double accumulation per candidate, integer counts for CRIT / INVALID.
+// Inputs must already be validated. out: P * 11 doubles.
+void evaluate_sequential(const PclPopEvalTables& t, const uint8_t* genes, int32_t population,
+                         double* out);
+
+// Item-parallel strategy: items are processed in fixed chunks of this many
+// items (an internal constant, not an API setting).
+constexpr int64_t kOmpItemChunk = 4096;
+
+// OpenMP evaluation. strategy: 1 population-parallel, 2 item-parallel;
+// schedule: 1 static, 2 dynamic (resolved spec values). `workspace` must hold
+// threads * P * 11 doubles for the item-parallel strategy (unused otherwise).
+// Returns PCL_ERR_OPENMP_UNAVAILABLE in a build without OpenMP (never runs
+// serially instead).
+PclStatus evaluate_openmp(const PclPopEvalTables& t, const uint8_t* genes, int32_t population,
+                          int32_t strategy, int32_t schedule, int32_t threads, double* workspace,
+                          double* out, int32_t* threads_used);
 
 }  // namespace pcl::popeval

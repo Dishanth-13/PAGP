@@ -48,6 +48,15 @@ int32_t generate(const PclPopEvalGenSpec& g, Tables& t) {
                                        t.lam.data(), t.current.data(), &t.c, nullptr, 0);
 }
 
+// Execution modes implemented so far.
+bool implemented(int mode) { return mode == PCL_MODE_SEQUENTIAL; }
+
+// A call that passed every check runs (OK), or the mode is not implemented yet.
+bool accepted(int mode, int32_t st, const char* msg) {
+    if (implemented(mode)) return st == PCL_OK;
+    return st == PCL_ERR_INVALID_ARGUMENT && std::strstr(msg, "not implemented") != nullptr;
+}
+
 bool same(const Tables& a, const Tables& b) {
     return a.cost == b.cost && a.wlat == b.wlat && a.bad == b.bad && a.size == b.size &&
            a.lam == b.lam && a.current == b.current &&
@@ -199,6 +208,70 @@ void check_reference(const Options& o) {
     }
 }
 
+// One execution configuration of a mode (spec fields; 0 = mode default).
+struct ModeConfig {
+    int32_t mode;
+    PclPopEvalSpec spec;   // population is filled in per call
+    int32_t threads;
+    std::string label;
+};
+
+std::vector<ModeConfig> mode_configs() {
+    std::vector<ModeConfig> v;
+    v.push_back({PCL_MODE_SEQUENTIAL, PclPopEvalSpec{}, 0, "sequential"});
+    return v;
+}
+
+void check_modes(const Options& o, bool cuda_ok) {
+    std::printf("  execution modes vs independent int64 evaluation (exact tables, bit-exact)\n");
+    const std::vector<ModeConfig> cfgs = mode_configs();
+    for (int64_t n : {1ll, 31ll, 33ll, 257ll, 4099ll, 100003ll}) {
+        Tables t(n);
+        generate(gen_spec(n, o.seed, PCL_POPEVAL_VALUES_EXACT), t);
+        const PclPopEvalTables v = t.view();
+        const int32_t P = 7;
+        std::vector<uint8_t> g(static_cast<size_t>(P) * n);
+        pcl_popeval_generate_population(&v, P, 0, 0.0, n > 3 ? 2 : 0, o.seed + 9, g.data(), nullptr, 0);
+        for (int64_t i = 0; i < n; ++i) g[static_cast<size_t>(6 * n + i)] = 7;   // all-invalid candidate
+        std::vector<long long> ref;
+        int_reference(t, g, P, ref);
+        for (const ModeConfig& c : cfgs) {
+            if (!implemented(c.mode) || (c.mode >= 2 && !cuda_ok)) continue;
+            PclPopEvalSpec s = c.spec;
+            s.population = P;
+            s.exact_validation = 1;
+            std::vector<double> out(static_cast<size_t>(P) * 11, -1.0);
+            char msg[256] = {0};
+            const int32_t st = pcl_popeval_compute(c.mode, &v, g.data(), &s, c.threads, out.data(), msg, 256);
+            bool equal = st == PCL_OK;
+            for (size_t j = 0; equal && j < out.size(); ++j) equal = out[j] == static_cast<double>(ref[j]);
+            expect(equal, c.label + ", N = " + std::to_string(n) + (st == PCL_OK ? "" : std::string(": ") + msg));
+        }
+    }
+    std::printf("  execution modes: benchmark on realistic tables (error bound, every run validated)\n");
+    Tables r(100003);
+    generate(gen_spec(100003, o.seed, PCL_POPEVAL_VALUES_REALISTIC, 1), r);
+    const PclPopEvalTables rv = r.view();
+    const int32_t P = 9;
+    std::vector<uint8_t> g(static_cast<size_t>(P) * 100003);
+    pcl_popeval_generate_population(&rv, P, 0, 0.0, 3, o.seed + 1, g.data(), nullptr, 0);
+    for (const ModeConfig& c : cfgs) {
+        if (!implemented(c.mode) || (c.mode >= 2 && !cuda_ok)) continue;
+        PclPopEvalSpec s = c.spec;
+        s.population = P;
+        PclBenchConfig cfg{};
+        cfg.repetitions = 3;
+        cfg.warmup_runs = 1;
+        cfg.num_threads = c.threads;
+        cfg.validate = 1;
+        PclPopEvalResult res{};
+        pcl_popeval_benchmark(c.mode, &rv, g.data(), &s, &cfg, nullptr, nullptr, &res);
+        expect(res.status == PCL_OK && res.valid == 1 && res.validated_runs == 3 &&
+                   res.max_error_ratio <= 1.0,
+               c.label + " realistic benchmark: " + res.message);
+    }
+}
+
 void check_derive() {
     std::printf("  derive (hand-computed case)\n");
     PclPopEvalConstants c{};
@@ -261,8 +334,8 @@ void check_validation(const Options& o, bool cuda_ok) {
         if (mode >= 2 && !cuda_ok)
             expect(st == PCL_ERR_CUDA_UNAVAILABLE, "CUDA mode without a device -> CUDA_UNAVAILABLE");
         else
-            expect(st == PCL_ERR_INVALID_ARGUMENT && std::strstr(msg, "not implemented") != nullptr,
-                   "mode " + std::to_string(mode) + " validates, then reports not implemented");
+            expect(accepted(mode, st, msg),
+                   "mode " + std::to_string(mode) + " validates, then runs (or reports not implemented)");
     }
     PclPopEvalSpec e{};   // P = 0: OK after validation / availability checks
     for (int mode = 0; mode <= 3; ++mode) {
@@ -282,7 +355,7 @@ void check_validation(const Options& o, bool cuda_ok) {
         bad = s; bad.gene_bytes = 1;
         expect(compute(2, bad) == PCL_ERR_INVALID_ARGUMENT, "mode 2 rejects non-S0 gene_bytes");
         bad = s; bad.cuda_block_size = 96;
-        expect(compute(3, bad) == PCL_ERR_INVALID_ARGUMENT && std::strstr(msg, "not implemented"),
+        expect(accepted(3, compute(3, bad), msg),
                "block size 96 (multiple of 32, not a power of two) is accepted");
         bad = s; bad.cuda_block_size = 48;
         expect(compute(3, bad) == PCL_ERR_INVALID_ARGUMENT && !std::strstr(msg, "not implemented"),
@@ -293,8 +366,7 @@ void check_validation(const Options& o, bool cuda_ok) {
     }
     // Exact validation needs qualifying tables.
     PclPopEvalSpec ex = s; ex.exact_validation = 1;
-    compute(0, ex);
-    expect(std::strstr(msg, "not implemented") != nullptr, "exact tables qualify for exact validation");
+    expect(accepted(0, compute(0, ex), msg), "exact tables qualify for exact validation");
     Tables r(64);
     generate(gen_spec(64, o.seed, PCL_POPEVAL_VALUES_REALISTIC), r);
     const PclPopEvalTables rv = r.view();
@@ -371,11 +443,12 @@ void check_layout_and_build() {
 namespace selftest {
 
 void run_popeval_correctness(const Options& o, bool cuda_ok) {
-    std::printf("\n=== Workload 6: population fitness evaluation (Phase 1) ===\n");
+    std::printf("\n=== Workload 6: population fitness evaluation ===\n");
     const int before = failures();
     check_generators(o);
     check_population(o);
     check_reference(o);
+    check_modes(o, cuda_ok);
     check_derive();
     check_validation(o, cuda_ok);
     check_memory(cuda_ok);

@@ -1911,8 +1911,7 @@ class NativeEngine:
 
     def popeval_compute(self, mode: PopEvalMode, tables: PopEvalTables, genes,
                         spec: Optional[PclPopEvalSpec] = None, threads: int = 0) -> np.ndarray:
-        """Single untimed evaluation (P, 11). Raises NativeError on failure.
-        (API v6 Phase 1: validation only - no execution mode is implemented yet.)"""
+        """Single untimed evaluation (P, 11). Raises NativeError on failure."""
         g = self._genes(tables, genes)
         s = spec if spec is not None else popeval_spec(g.shape[0])
         if s.population != g.shape[0]:
@@ -1933,7 +1932,9 @@ class NativeEngine:
                           reference: Optional[np.ndarray] = None,
                           return_output: bool = False):
         """Benchmarks one mode. Non-OK statuses are reported in the result.
-        (API v6 Phase 1: validation only - no execution mode is implemented yet.)"""
+        With ``validate`` every measured run is compared with ``reference`` (or
+        the native compensated reference): bit-exactly when the spec has
+        ``exact_validation=1``, otherwise within the reduction error bound."""
         g = self._genes(tables, genes)
         s = spec if spec is not None else popeval_spec(g.shape[0])
         if s.population != g.shape[0]:
