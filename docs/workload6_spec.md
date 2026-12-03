@@ -261,8 +261,10 @@ values start at 1. The resolved values are reported in `result.resolved`.
 * tables 68N and genes P·N (counted only with `include_caller_buffers`)
 * reference 2·88P
 * output 88P
-* temp: 88·T·P (OpenMP item-parallel), or 4·P·N (CUDA with gene_bytes = 4,
-  for the widened genes)
+* temp: 88·T·P (OpenMP item-parallel); for CUDA modes 4·P·N for the widened
+  genes (gene_bytes = 4) plus 72N for the packed AoS table records
+  (layout 1). The AoS term was added in Phase 4: the Phase 1 estimate omitted
+  the host staging buffer of the packed records.
 
 **Device memory:**
 

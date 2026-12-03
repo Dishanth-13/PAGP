@@ -631,8 +631,9 @@ typedef struct PclBuildInfo {
 /* Memory needed by one population-evaluation call, in bytes.
  * Host:   tables 68N and genes P*N (caller-owned, counted only when
  *         include_caller_buffers = 1); reference 2*88P (sum + compensation);
- *         output 88P; temp = OpenMP item-parallel partials 88*T*P, or the
- *         widened int32 genes 4*P*N for CUDA gene_bytes = 4.
+ *         output 88P; temp = OpenMP item-parallel partials 88*T*P, or, for
+ *         CUDA modes, the widened int32 genes 4*P*N (gene_bytes = 4) plus the
+ *         packed AoS table records 72N (layout 1).
  * Device: tables 72N (AoS) or 68N (SoA); genes P*N*gene_bytes; partials
  *         88*grid_items*ceil(P/T)*T (two-stage) or 0 (atomics); output 88P.
  * host_ok  : host_total   <= 0.8 * host_available (available physical RAM)

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "build" / "bin"
 SEED = 20251201
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP}
+IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP, PopEvalMode.CUDA_BASIC}
 
 
 def accepted(mode, st, msg):
@@ -205,7 +205,7 @@ def test_memory_estimate_formulas(eng, cuda_available):
         return
     m = eng.popeval_memory_estimate(PopEvalMode.CUDA_BASIC, 100, popeval_spec(7, grid_items=10))
     assert (m["host_temp"], m["dev_tables"], m["dev_genes"], m["dev_partials"], m["dev_output"]) == \
-        (4 * 700, 72 * 100, 4 * 700, 88 * 10 * 7, 88 * 7)
+        (4 * 700 + 72 * 100, 72 * 100, 4 * 700, 88 * 10 * 7, 88 * 7)   # temp: int32 genes + AoS staging
     m = eng.popeval_memory_estimate(PopEvalMode.CUDA_OPTIMIZED, 100,
                                     popeval_spec(7, grid_items=10, cand_tile=4, layout=2))
     assert (m["dev_tables"], m["dev_genes"], m["dev_partials"], m["host_temp"]) == \
@@ -232,7 +232,7 @@ def test_matrix_worst_cell_estimate(eng, cuda_available):
     if not cuda_available:
         pytest.skip("CUDA not available")
     m = eng.popeval_memory_estimate(PopEvalMode.CUDA_BASIC, 10 ** 6, popeval_spec(256))
-    assert m["host_genes"] == 256 * 10 ** 6 and m["host_temp"] == 4 * 256 * 10 ** 6
+    assert m["host_genes"] == 256 * 10 ** 6 and m["host_temp"] == 4 * 256 * 10 ** 6 + 72 * 10 ** 6
     assert m["dev_genes"] == 4 * 256 * 10 ** 6 and m["dev_tables"] == 72 * 10 ** 6
 
 

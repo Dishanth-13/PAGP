@@ -118,8 +118,9 @@ void test_resolve_and_memory() {
     PclPopEvalMemory m{};
     expect(pe::estimate_memory(3, 1000, r, 1, true, m, err) == PCL_OK, "estimate");
     expect(m.host_tables == 68000 && m.host_genes == 3000 && m.host_reference == 528 &&
-               m.host_output == 264 && m.host_temp == 12000 &&
-               m.host_total == 68000 + 3000 + 528 + 264 + 12000, "host bytes");
+               m.host_output == 264 && m.host_temp == 12000 + 72000 &&
+               m.host_total == 68000 + 3000 + 528 + 264 + 12000 + 72000,
+           "host bytes (temp = int32 genes + AoS staging)");
     expect(m.dev_tables == 72000 && m.dev_genes == 12000 && m.dev_partials == 88 * 5 * 2 * 2 &&
                m.dev_output == 264 && m.dev_total == 72000 + 12000 + 1760 + 264,
            "device bytes (partials use ceil(P/T)*T)");

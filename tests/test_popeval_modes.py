@@ -14,7 +14,7 @@ from engine.native import (PopEvalMode, PopEvalValueKind, PopulationKind, Status
                            popeval_spec)
 
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP}
+IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP, PopEvalMode.CUDA_BASIC}
 
 SIZES = [1, 31, 33, 257, 4099, 100003]
 SEEDS = [7, 20251201]
@@ -246,3 +246,21 @@ def test_openmp_more_threads_than_work(eng):
                                       popeval_spec(2, omp_strategy=strategy, omp_schedule=sched),
                                       threads=16)
             assert np.array_equal(got, oracle), (strategy, sched)
+
+
+# ------------------------------------------------------------- CUDA basic
+def test_cuda_basic_s0_protocol(eng, cuda_available):
+    need(PopEvalMode.CUDA_BASIC, cuda_available)
+    n, P = 100003, 13
+    t = eng.popeval_generate_tables(n, 31, value_kind=PopEvalValueKind.REALISTIC)
+    g = populations(eng, t, 31)
+    # Fixed reduction order: repeated runs are bit-identical, also on realistic tables.
+    a = eng.popeval_compute(PopEvalMode.CUDA_BASIC, t, g)
+    b = eng.popeval_compute(PopEvalMode.CUDA_BASIC, t, g)
+    assert np.array_equal(a, b)
+    r = eng.popeval_benchmark(PopEvalMode.CUDA_BASIC, t, g, repetitions=3, warmup_runs=1)
+    assert r.status == Status.OK and r.valid, r.message
+    assert r.h2d_bytes_per_run == 4 * P * n + 72 * n          # int32 genes + AoS tables every run
+    assert r.table_upload_ms == 0.0 and r.setup_ms > 0.0
+    assert r.regs_per_thread > 0 and r.local_bytes >= 0
+    assert (r.resolved["gene_bytes"], r.resolved["tables"], r.resolved["layout"]) == (4, 2, 1)

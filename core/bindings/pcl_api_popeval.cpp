@@ -27,6 +27,7 @@
 #include "api_helpers.h"
 #include "common.h"
 #include "popeval/popeval.h"
+#include "popeval/popeval_cuda.h"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -118,7 +119,24 @@ std::string not_implemented(int32_t mode) {
 }
 
 bool mode_implemented(int32_t mode) {
-    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP;
+    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP || mode == PCL_MODE_CUDA_BASIC;
+}
+
+// warmup + reps runs of a CUDA mode (resolved spec); hook after each measured run.
+PclStatus run_cuda(int32_t mode, const PclPopEvalTables& t, const uint8_t* genes,
+                   const PclPopEvalSpec& r, int warmup, int reps, double* out,
+                   const pe::RunHook& hook, pe::CudaRunOutput& co, std::string& error) {
+    if (mode == PCL_MODE_CUDA_BASIC)
+        return pe::cuda_basic_run(t, genes, r, warmup, reps, out, hook, co, error);
+    error = not_implemented(mode);
+    return PCL_ERR_INVALID_ARGUMENT;
+}
+
+std::vector<double> run_field(const std::vector<GpuRunTimes>& runs, float GpuRunTimes::*field) {
+    std::vector<double> v;
+    v.reserve(runs.size());
+    for (const auto& r : runs) v.push_back(static_cast<double>(r.*field));
+    return v;
 }
 
 // Per-run validation of the measured runs of one benchmark.
@@ -269,7 +287,9 @@ PCL_API int32_t pcl_popeval_compute(int32_t mode, const PclPopEvalTables* tables
             return report(message, message_len, s,
                           s == PCL_OK ? "ok" : "OpenMP is not available in this build; refusing to run serially");
         }
-        return report(message, message_len, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+        pe::CudaRunOutput co;
+        s = run_cuda(mode, *tables, genes, resolved, 0, 1, out_agg, nullptr, co, error);
+        return report(message, message_len, s, s == PCL_OK ? "ok" : error);
     } catch (const std::bad_alloc&) {
         return report(message, message_len, PCL_ERR_OUT_OF_MEMORY, "host allocation failed");
     } catch (const std::exception& e) {
@@ -360,7 +380,23 @@ PCL_API int32_t pcl_popeval_benchmark(int32_t mode, const PclPopEvalTables* tabl
             result->d2h = empty_stats();
             e2e_ms = compute_ms;
         } else {
-            return finish(result, PCL_ERR_INVALID_ARGUMENT, not_implemented(mode));
+            pe::CudaRunOutput co;
+            const PclStatus cs = run_cuda(mode, *tables, genes, resolved, cfg->warmup_runs,
+                                          cfg->repetitions, out, [&](int run) { v.check(out, run); },
+                                          co, error);
+            result->regs_per_thread = co.regs_per_thread;
+            result->local_bytes = co.local_bytes;
+            if (cs != PCL_OK) return finish(result, cs, error);
+            result->threads_used = 0;
+            result->setup_ms = co.setup_ms;
+            result->table_upload_ms = co.table_upload_ms;
+            result->h2d_bytes_per_run = co.h2d_bytes_per_run;
+            result->compute = gpu_stats(co.runs, &GpuRunTimes::kernel_ms);
+            result->h2d = gpu_stats(co.runs, &GpuRunTimes::h2d_ms);
+            result->d2h = gpu_stats(co.runs, &GpuRunTimes::d2h_ms);
+            result->end_to_end = gpu_stats(co.runs, &GpuRunTimes::end_to_end_ms);
+            compute_ms = run_field(co.runs, &GpuRunTimes::kernel_ms);
+            e2e_ms = run_field(co.runs, &GpuRunTimes::end_to_end_ms);
         }
         fill_quartiles(result->compute_q, compute_ms);
         fill_quartiles(result->end_to_end_q, e2e_ms);

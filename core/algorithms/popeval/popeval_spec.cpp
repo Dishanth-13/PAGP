@@ -144,8 +144,13 @@ PclStatus estimate_memory(int32_t mode, int64_t n_items, const PclPopEvalSpec& r
     ok = ok && checked_mul(kAggBytes, p, output);
     if (mode == PCL_MODE_OPENMP && r.omp_strategy == 2) {
         ok = ok && checked_mul_all({kAggBytes, static_cast<uint64_t>(threads < 1 ? 1 : threads), p}, temp);
-    } else if (is_cuda(mode) && r.gene_bytes == 4) {
-        ok = ok && checked_mul_all({4, p, n}, temp);
+    } else if (is_cuda(mode)) {
+        // Host staging of the device inputs: int32 genes (gene_bytes = 4) and
+        // the packed 72-byte AoS table records (layout 1).
+        uint64_t wide = 0, aos = 0;
+        if (r.gene_bytes == 4) ok = ok && checked_mul_all({4, p, n}, wide);
+        if (r.layout == 1) ok = ok && checked_mul(kAosBytesPerItem, n, aos);
+        ok = ok && checked_add(wide, aos, temp);
     }
     ok = ok && checked_add_all({tables, genes, ref, output, temp}, host_total);
 

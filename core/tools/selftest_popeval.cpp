@@ -49,7 +49,9 @@ int32_t generate(const PclPopEvalGenSpec& g, Tables& t) {
 }
 
 // Execution modes implemented so far.
-bool implemented(int mode) { return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP; }
+bool implemented(int mode) {
+    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP || mode == PCL_MODE_CUDA_BASIC;
+}
 
 // A call that passed every check runs (OK), or the mode is not implemented yet.
 bool accepted(int mode, int32_t st, const char* msg) {
@@ -229,6 +231,14 @@ std::vector<ModeConfig> mode_configs() {
                              std::string("openmp ") + (strategy == 1 ? "population" : "item") + "-parallel " +
                                  (schedule == 1 ? "static" : "dynamic") + " x" + std::to_string(threads)});
             }
+    for (int block : {32, 96, 160, 256, 1024})
+        for (int grid : {0, 1, 7}) {
+            PclPopEvalSpec s{};
+            s.cuda_block_size = block;
+            s.grid_items = grid;
+            v.push_back({PCL_MODE_CUDA_BASIC, s, 0,
+                         "cuda basic block " + std::to_string(block) + " grid " + std::to_string(grid)});
+        }
     return v;
 }
 
@@ -418,7 +428,7 @@ void check_memory(bool cuda_ok) {
         PclPopEvalSpec c = s;
         c.grid_items = 10;
         expect(pcl_popeval_memory_estimate(2, 100, &c, 0, 0, &m) == PCL_OK, "estimate mode 2");
-        expect(m.host_temp == 4 * 7 * 100 && m.dev_tables == 7200 && m.dev_genes == 4 * 700 &&
+        expect(m.host_temp == 4 * 7 * 100 + 72 * 100 && m.dev_tables == 7200 && m.dev_genes == 4 * 700 &&
                    m.dev_partials == 88 * 10 * 7 && m.dev_output == 88 * 7 && m.dev_available > 0,
                "mode 2 (S0) byte counts");
         c.cand_tile = 4; c.layout = 2; c.gene_bytes = 1; c.final_reduce = 2;
