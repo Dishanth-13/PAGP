@@ -369,3 +369,70 @@ measured limits are:
 | 4 | basic CUDA (mode 2, S0) |
 | 5 | optimized CUDA (mode 3) with every switch |
 | 6 | experiment driver (smoke / tuning / full, persistence, environment capture) |
+
+## 8. Experiment driver (Phase 6)
+
+`python -m engine.popeval_experiments` (or `scripts/popeval_experiments.py`)
+runs the approved bounded matrix:
+
+| Group | Content | Configs |
+|---|---|---|
+| cells | N ∈ {10⁴, 10⁵, 10⁶} × P ∈ {64, 256, 1024}, without 10⁶ × 1024 | 8 |
+| E1 | modes 0–3 at defaults × 8 cells | 32 |
+| E2 | OpenMP strategy {pop, item} × schedule {static, dynamic} × threads {1, 2, 4, physical, logical} (duplicates removed) × cells {N10⁶/P64, N10⁴/P1024} | ≤ 40 |
+| E3a | mode 3 cumulative ablation S0 → S6 at N10⁵/P1024 | 7 |
+| E3b | leave one of S1–S5 out of S5 | 5 |
+| E3c | T {1, 2, 4, 8} × block {128, 256} on the S4 switches | 8 |
+| E4 | mode 3 defaults, block {64, 128, 256, 512} at N10⁵/P1024 | 4 |
+
+The stages are cumulative:
+
+* S0: mode 2's switches, run through the mode 3 code path.
+* S1: resident tables.
+* S2: 1-byte genes.
+* S3: SoA layout.
+* S4: warp shuffle.
+* S5: tile T. The driver picks T = 2 or T = 4, whichever E3c configuration
+  (T, block 256) has the lower median compute time. If those
+  configurations are missing, they run first. The choice and its evidence
+  go into the manifest.
+* S6: FP64 atomics.
+
+Full runs use realistic on-prem tables and error-bound validation, with
+15 repetitions. Warm-up is 1 CPU run, or 2 GPU runs plus the 500 ms minimum.
+
+`--smoke` checks correctness only and writes to `results/popeval/smoke/`. It
+uses exact tables, bit-exact validation and 3 repetitions, on N {4099, 100003}
+× P {7, 64}. The configurations are:
+
+* modes 0–3 at defaults
+* S0, and S6 with T = 2
+* one OpenMP configuration per strategy, with threads {1, logical}
+
+**Output files** (one directory per run):
+
+* `results.jsonl`: one fsynced line per finished configuration.
+* `manifest.json`: rewritten atomically after every record. It holds the
+  request, matrix hash and environment (CPU, RAM, OS, GPU, driver/runtime,
+  PclBuildInfo, Python/NumPy, git commit/branch/dirty), plus per-group state
+  with missing ids and the S5 choice.
+* `results.csv` and `summary.json`.
+
+**Record status:**
+
+| Status | Meaning |
+|---|---|
+| `completed` | ran and passed validation |
+| `failed_validation` | timings kept, never used as a result |
+| `failed_error` | native error |
+| `skipped_resource` | the memory estimate, including caller buffers, does not fit, or OOM; no input is generated |
+| `unavailable` | no CUDA device or no OpenMP |
+| `unsupported` | `INVALID_ARGUMENT`, e.g. a block size above the register limit |
+
+**Resume and safety:**
+
+* `--resume DIR` runs only the configurations without a record.
+* Resume is refused if the git commit, build or matrix hash differs.
+* No configuration is ever shrunk or changed, and no run falls back to the CPU.
+* `--dry-run` prints every configuration with its memory estimate and a rough
+  time estimate.
