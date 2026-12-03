@@ -37,6 +37,8 @@ SMALL = {
     "histogram": dict(lengths=[30_000], bins=[16, 256], distributions=["uniform", "concentrated"]),
     "sorting": dict(lengths=[2_000, 20_011], distributions=["uniform", "sorted"]),
     "monte_carlo": dict(samples=[100_000, 1_000_003], cuda_block=0, cuda_grid=0),
+    "popeval": dict(items=[3001, 20_011], populations=[8], table_kind="realistic", population_kind="uniform",
+                    options={}),
 }
 
 
@@ -70,9 +72,10 @@ def history(eng, cuda):
 
 # ------------------------------------------------------------ registry
 def test_registry_matches_engine_modes():
-    from engine.native import HistMode, McMode, Mode, ReduceMode, SortMode
+    from engine.native import HistMode, McMode, Mode, PopEvalMode, ReduceMode, SortMode
     enums = {"matmul": Mode, "reduction": ReduceMode, "histogram": HistMode, "sorting": SortMode,
-             "monte_carlo": McMode}
+             "monte_carlo": McMode, "popeval": PopEvalMode}
+    assert len(WORKLOAD_ORDER) == 6
     for key, enum in enums.items():
         assert [m.label for m in WORKLOADS[key].modes] == [e.label for e in enum]
         assert [m.value for m in WORKLOADS[key].modes] == [int(e) for e in enum]
@@ -112,6 +115,14 @@ def test_valid_configs_pass(workload):
     ("monte_carlo", dict(cuda_block=33), "multiple of 32"),
     ("monte_carlo", dict(cuda_grid=-1), "CUDA grid size"),
     ("monte_carlo", dict(seed=-1), "Seed"),
+    ("popeval", dict(items=[]), "item count"),
+    ("popeval", dict(populations=[0]), "Population P"),
+    ("popeval", dict(items=[4_000_000], populations=[4096]), "exceeds the interactive limit"),
+    ("popeval", dict(table_kind="exact", items=[1_000_000]), "Exact-integer tables"),
+    ("popeval", dict(options={"cand_tile": 3}), "cand_tile"),
+    ("popeval", dict(options={"cuda_block_size": 48}), "multiple of 32"),
+    ("popeval", dict(options={"cand_tile": 8, "cuda_block_size": 512}), "not available with T = 8"),
+    ("popeval", dict(options={"bogus": 1}), "Unknown population-fitness option"),
 ])
 def test_invalid_configs_rejected(workload, over, needle):
     v = validate_config(workload, _cfg(workload, True, **over), cuda_available=True)
@@ -365,3 +376,94 @@ def test_app_hides_cuda_when_unavailable():
     out = proc.stdout
     assert "CUDA" not in out.split("OPTIONS", 1)[1].split("\n", 1)[0]      # no CUDA option offered
     assert "CUDA unavailable" in out                                       # explained to the user
+
+
+# ------------------------------------------------------ Workload 6 frontend
+def test_popeval_experiment_record(history, cuda):
+    rec = next(e for e in history if e["workload"] == "popeval")
+    df = flatten([rec])
+    assert set(df["mode"]) == set(ALL_MODES["popeval"]) if cuda else {"sequential", "openmp"}
+    ok = df[df["status"] == "OK"]
+    assert ok["valid"].all() and ok["population"].eq(8).all()
+    assert ok["max_error_ratio"].notna().all() and ok["host_bytes"].notna().all()
+    assert set(ok[ok["mode"] == "openmp"]["variant"]) == {"pop/static"}       # resolved, not requested
+    if cuda:
+        gpu = ok[ok["is_cuda"].astype(bool)]
+        assert gpu["transfer_overhead"].between(0, 1).all() and gpu["regs_per_thread"].gt(0).all()
+        opt = ok[ok["mode"] == "cuda_optimized"].iloc[0]
+        assert opt["variant"].startswith("T2 SoA u8 resident shuffle 2-stage")
+        assert opt["table_upload_ms"] > 0
+    cpu = ok[~ok["is_cuda"].astype(bool)]
+    assert cpu["transfer_overhead"].isna().all() and cpu["device_bytes"].isna().all()
+
+
+def test_popeval_options_reach_only_selected_modes(eng, cuda):
+    cfg = _cfg("popeval", cuda, items=[2003], populations=[4], modes=["sequential", "openmp"],
+               options={"omp_strategy": 2, "omp_schedule": 2})
+    rec = run_experiment("popeval", cfg, cuda_available=cuda, experiment_id="EXP-0099", engine=eng)
+    rows = {r["mode"]: r for r in rec["runs"][0]["rows"]}
+    assert rec["status"] == "ok" and rows["openmp"]["status"] == "OK"
+    assert rec["runs"][0]["extra"]["resolved"]["openmp"]["omp_strategy"] == 2
+
+
+def test_driver_runs_reader(tmp_path):
+    from engine import popeval_experiments as px
+    from ui import driver_runs
+    eng = load()
+    out = tmp_path / "runs" / "r1"
+    plan = px.Plan("custom", ["T"], 2, custom=[px._cfg("T", "seq", 0, (1001, 2), reps=2)])
+    px.Driver(eng, plan, out, log=lambda *_: None).run()
+    runs = driver_runs.list_runs(tmp_path)
+    assert len(runs) == 1 and runs[0]["status"] == "complete" and runs[0]["counts"] == {"completed": 1}
+    df = driver_runs.records(runs[0]["path"])
+    assert len(df) == 1 and df["compute_median_ms"].iloc[0] > 0
+    assert driver_runs.list_runs(tmp_path / "missing") == []
+    assert analysis.driver_observations(df) == [] or all(any(c.isdigit() for c in o.text)
+                                                          for o in analysis.driver_observations(df))
+
+
+def test_new_charts_handle_missing_data():
+    import pandas as pd
+    empty = flatten([])
+    for fig in (charts.overhead_bars(empty), charts.memory_bars(empty), charts.compute_vs_e2e(empty),
+                charts.ablation_chart(pd.DataFrame()), charts.tile_block_chart(pd.DataFrame()),
+                charts.registers_chart(pd.DataFrame()),
+                charts.metric_bars(pd.DataFrame(columns=["x", "y"]), "x", "y", "t", "u")):
+        assert isinstance(fig, go.Figure) and len(fig.data) == 0
+
+
+def test_workspace_switches_workloads_and_keeps_config():
+    at = _app()
+    at.run()
+    at.switch_page(PAGES[1]).run()
+    for w in WORKLOAD_ORDER:
+        at.radio(key="ws_workload").set_value(w).run()
+        assert not at.exception, (w, [e.value for e in at.exception])
+        assert at.button_group(key=f"{w}_modes") is not None
+    at.radio(key="ws_workload").set_value("reduction").run()
+    at.number_input(key="reduction_reps").set_value(7).run()
+    at.radio(key="ws_workload").set_value("popeval").run()
+    assert at.button_group(key="pe_items_presets") is not None
+    assert at.selectbox(key="pe_tile") is not None
+    at.radio(key="ws_workload").set_value("reduction").run()
+    assert at.number_input(key="reduction_reps").value == 7          # per-workload state preserved
+    assert at.session_state["history"] == []                         # nothing ran
+
+
+def test_popeval_run_from_ui(cuda):
+    at = _app()
+    at.run()
+    at.switch_page(PAGES[1]).run()
+    at.radio(key="ws_workload").set_value("popeval").run()
+    at.button_group(key="pe_items_presets").set_value([10_000]).run()
+    at.button_group(key="pe_pop_presets").set_value([16]).run()
+    at.number_input(key="popeval_reps").set_value(3).run()
+    next(b for b in at.button if b.label == "Run experiment").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    rec = at.session_state["history"][0]
+    assert rec["workload"] == "popeval" and rec["status"] == "ok"
+    modes = {r["mode"] for r in rec["runs"][0]["rows"]}
+    assert modes == ({"sequential", "openmp", "cuda_basic", "cuda_optimized"} if cuda else {"sequential", "openmp"})
+    for page in PAGES:
+        at.switch_page(page).run()
+        assert not at.exception, (page, [e.value for e in at.exception])

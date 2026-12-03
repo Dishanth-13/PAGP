@@ -14,29 +14,42 @@ import plotly.graph_objects as go
 import plotly.io as pio
 
 # ------------------------------------------------------------------ palette
+# Design system (styling.py uses the same values).
 BG = "rgba(0,0,0,0)"
-GRID = "rgba(148,163,184,0.10)"
-AXIS = "rgba(148,163,184,0.35)"
-TEXT = "#C8D1E0"
-MUTED = "#8090A8"
+SURFACE = "#111824"
+BORDER = "#263345"
+GRID = "rgba(148,163,184,0.09)"
+AXIS = "#263345"
+TEXT = "#E8EEF7"
+MUTED = "#94A3B8"
+BLUE = "#4C8DFF"
+CYAN = "#22D3EE"
+GOOD = "#34D399"
+WARN = "#FBBF24"
+BAD = "#F87171"
+VIOLET = "#A78BFA"
 # One colour per execution-mode position (sequential, OpenMP, CUDA basic, CUDA optimized)
-MODE_COLORS = ["#94A3B8", "#4C8DFF", "#22D3EE", "#A78BFA"]
-SEGMENT_COLORS = {"H2D": "#64748B", "Kernel": "#22D3EE", "D2H": "#475569", "Compute": "#4C8DFF"}
-ACCENT = "#7DD3FC"
+MODE_COLORS = ["#94A3B8", BLUE, CYAN, VIOLET]
+SEGMENT_COLORS = {"H2D": "#3B4B63", "Kernel": CYAN, "D2H": "#5B6B82", "Compute": BLUE}
+SERIES = [BLUE, CYAN, VIOLET, GOOD, WARN, "#F472B6", "#94A3B8"]
+ACCENT = CYAN
 
 _template = go.layout.Template()
 _template.layout = go.Layout(
     paper_bgcolor=BG, plot_bgcolor=BG,
-    font=dict(family="Inter, Segoe UI, system-ui, sans-serif", color=TEXT, size=13),
-    title=dict(font=dict(size=15, color="#E6EBF5"), x=0.0, xanchor="left"),
-    colorway=MODE_COLORS + ["#F472B6", "#FBBF24"],
-    xaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=GRID, tickcolor=AXIS),
-    yaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=GRID, tickcolor=AXIS),
+    font=dict(family="Inter, Geist, 'Segoe UI', system-ui, sans-serif", color=TEXT, size=12.5),
+    title=dict(font=dict(size=14, color=TEXT), x=0.0, xanchor="left", y=0.97),
+    colorway=SERIES,
+    xaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=GRID, tickcolor=AXIS, ticks="outside",
+               tickfont=dict(color=MUTED), title=dict(font=dict(color=MUTED, size=12))),
+    yaxis=dict(gridcolor=GRID, linecolor=AXIS, zerolinecolor=GRID, tickcolor=AXIS,
+               tickfont=dict(color=MUTED), title=dict(font=dict(color=MUTED, size=12))),
     # Legend below the plot so it never collides with the title.
-    legend=dict(bgcolor="rgba(0,0,0,0)", orientation="h", yanchor="top", y=-0.2, x=0, font=dict(size=12)),
-    margin=dict(l=10, r=10, t=48, b=10),
-    hoverlabel=dict(bgcolor="#111827", bordercolor="#334155", font=dict(color="#E5E7EB")),
-    bargap=0.28,
+    legend=dict(bgcolor="rgba(0,0,0,0)", orientation="h", yanchor="top", y=-0.18, x=0,
+                font=dict(size=11.5, color=MUTED)),
+    margin=dict(l=8, r=8, t=44, b=8),
+    hoverlabel=dict(bgcolor=SURFACE, bordercolor=BORDER, font=dict(color=TEXT, size=12)),
+    bargap=0.3,
 )
 pio.templates["pcl_dark"] = _template
 TEMPLATE = "pcl_dark"
@@ -51,7 +64,7 @@ def mode_color(mode_label: str, mode_order: list[str]) -> str:
 
 def _empty(title: str, note: str) -> go.Figure:
     fig = go.Figure()
-    fig.add_annotation(text=note, showarrow=False, font=dict(color=MUTED, size=13), x=0.5, y=0.5,
+    fig.add_annotation(text=note, showarrow=False, font=dict(color=MUTED, size=12.5), x=0.5, y=0.5,
                        xref="paper", yref="paper")
     fig.update_layout(template=TEMPLATE, title=title, height=260,
                       xaxis=dict(visible=False), yaxis=dict(visible=False))
@@ -106,7 +119,7 @@ def speedup_bars(run_df: pd.DataFrame, title: str = "Speedup vs sequential CPU")
                 hovertemplate="%{x}<br>%{y:.3g}× (end-to-end)<extra></extra>")
     if df["kernel_speedup"].notna().any():
         fig.add_bar(name="kernel-only speedup (CUDA)", x=df["mode_title"], y=df["kernel_speedup"],
-                    marker_color="#A78BFA",
+                    marker_color=VIOLET,
                     text=[f"{v:.2f}×" if pd.notna(v) else "" for v in df["kernel_speedup"]],
                     textposition="outside", hovertemplate="%{x}<br>%{y:.3g}× (kernel only)<extra></extra>")
     fig.add_hline(y=1, line=dict(color=MUTED, dash="dot", width=1))
@@ -252,7 +265,7 @@ def mc_accuracy(points: pd.DataFrame, title: str = "π estimate vs sample count"
     fig = go.Figure()
     fig.add_scatter(x=data["samples"], y=data["pi_estimate"], mode="markers+lines", name="estimate",
                     line=dict(color="#4C8DFF", width=2),
-                    error_y=dict(type="data", array=data["std_error"], color="#A78BFA", thickness=1.5),
+                    error_y=dict(type="data", array=data["std_error"], color=VIOLET, thickness=1.5),
                     hovertemplate="N=%{x:,}<br>π≈%{y:.8f}<extra></extra>")
     fig.add_hline(y=math.pi, line=dict(color="#22D3EE", dash="dash", width=1.5),
                   annotation_text="π", annotation_font_color="#22D3EE")
@@ -271,11 +284,130 @@ def mc_error(points: pd.DataFrame, title: str = "Absolute error vs theoretical s
     fig.add_scatter(x=data["samples"], y=data["abs_error"], mode="markers+lines", name="|π_est − π|",
                     line=dict(color="#4C8DFF", width=2))
     fig.add_scatter(x=data["samples"], y=data["std_error"], mode="lines", name="SE = 4·√(p(1−p)/N)",
-                    line=dict(color="#A78BFA", dash="dash"))
+                    line=dict(color=VIOLET, dash="dash"))
     fig.update_layout(template=TEMPLATE, title=title, height=360, xaxis_title="samples N",
                       yaxis_title="error")
     if data["samples"].nunique() > 1:
         fig.update_xaxes(type="log")
     if (data["abs_error"] > 0).all():
         fig.update_yaxes(type="log")
+    return fig
+
+
+# ------------------------------------------------- generic configuration bars
+def metric_bars(df: pd.DataFrame, x: str, y: str, title: str, y_title: str, color: Optional[str] = None,
+                colors: Optional[list] = None, log_y: bool = False, text_fmt: str = ".3g",
+                height: int = 340, note: str = "No data for this chart.") -> go.Figure:
+    """One bar per row (x already unique); NaN values are left out, never drawn as 0."""
+    data = df[[x, y] + ([color] if color else [])].dropna(subset=[y]) if not df.empty else df
+    if data is None or data.empty:
+        return _empty(title, note)
+    fig = go.Figure()
+    if color:
+        for i, (key, part) in enumerate(data.groupby(color, sort=False)):
+            fig.add_bar(x=part[x].astype(str), y=part[y], name=str(key), marker_color=SERIES[i % len(SERIES)],
+                        text=[format(v, text_fmt) for v in part[y]], textposition="outside",
+                        cliponaxis=False)
+        fig.update_layout(barmode="group")
+    else:
+        fig.add_bar(x=data[x].astype(str), y=data[y], marker_color=colors or BLUE,
+                    text=[format(v, text_fmt) for v in data[y]], textposition="outside", cliponaxis=False)
+        fig.update_layout(showlegend=False)
+    fig.update_layout(template=TEMPLATE, title=title, height=height, yaxis_title=y_title)
+    if log_y:
+        fig.update_yaxes(type="log")
+    return fig
+
+
+def overhead_bars(df: pd.DataFrame, x: str = "mode_title", title: str = "Transfer overhead") -> go.Figure:
+    """(end-to-end - compute) / end-to-end for CUDA results, in %."""
+    data = _ok(df)
+    data = data[data["is_cuda"].astype(bool)] if "is_cuda" in data else data
+    data = data.dropna(subset=["transfer_overhead"]) if "transfer_overhead" in data else data.iloc[0:0]
+    if data.empty:
+        return _empty(title, "No CUDA results with both kernel and end-to-end times.")
+    d = data.assign(pct=data["transfer_overhead"] * 100)
+    fig = metric_bars(d, x, "pct", title + " (% of end-to-end time outside the kernels)", "%",
+                      colors=[CYAN] * len(d), text_fmt=".1f")
+    fig.update_yaxes(range=[0, 105])
+    return fig
+
+
+def memory_bars(df: pd.DataFrame, x: str = "mode_title", title: str = "Memory (engine estimate)") -> go.Figure:
+    """Host and device bytes reported by the engine (MB)."""
+    cols = [c for c in ("host_bytes", "device_bytes") if c in df]
+    data = _ok(df)
+    if data.empty or not cols or data[cols].isna().all().all():
+        return _empty(title, "The engine reports memory for population fitness evaluation only.")
+    fig = go.Figure()
+    for col, name, colr in (("host_bytes", "host", BLUE), ("device_bytes", "device", CYAN)):
+        if col in data and data[col].notna().any():
+            part = data.dropna(subset=[col])
+            fig.add_bar(x=part[x].astype(str), y=part[col] / 1e6, name=name, marker_color=colr,
+                        text=[f"{v / 1e6:.1f}" for v in part[col]], textposition="outside", cliponaxis=False)
+    fig.update_layout(template=TEMPLATE, title=title, height=340, barmode="group", yaxis_title="MB")
+    return fig
+
+
+def compute_vs_e2e(df: pd.DataFrame, x: str = "mode_title",
+                   title: str = "CUDA compute (kernel) vs end-to-end") -> go.Figure:
+    data = _ok(df)
+    data = data[data["is_cuda"].astype(bool)].dropna(subset=["compute_median_ms", "end_to_end_ms"])
+    if data.empty:
+        return _empty(title, "No CUDA results.")
+    fig = go.Figure()
+    fig.add_bar(name="kernel / compute", x=data[x].astype(str), y=data["compute_median_ms"], marker_color=CYAN)
+    fig.add_bar(name="end-to-end", x=data[x].astype(str), y=data["end_to_end_ms"], marker_color=VIOLET)
+    fig.update_layout(template=TEMPLATE, title=title, height=360, barmode="group", yaxis_title="ms (median)")
+    return fig
+
+
+# ------------------------------------------- Workload 6 driver (E3/E4) charts
+def ablation_chart(d: pd.DataFrame, title: str = "E3a — cumulative ablation S0 → S6") -> go.Figure:
+    """Compute median (IQR whiskers) and end-to-end per stage, in stage order."""
+    if d.empty:
+        return _empty(title, "Run experiment group E3a (python -m engine.popeval_experiments --group E3a).")
+    d = d.copy()
+    d["order"] = d["label"].str.slice(1, 2).astype(int)
+    d = d.sort_values("order")
+    lo = (d["compute_median_ms"] - d["compute_q1_ms"]).clip(lower=0)
+    hi = (d["compute_q3_ms"] - d["compute_median_ms"]).clip(lower=0)
+    fig = go.Figure()
+    fig.add_bar(x=d["label"], y=d["compute_median_ms"], name="compute (kernel)", marker_color=CYAN,
+                error_y=dict(type="data", symmetric=False, array=hi, arrayminus=lo, color=MUTED, thickness=1))
+    fig.add_scatter(x=d["label"], y=d["end_to_end_median_ms"], name="end-to-end", mode="lines+markers",
+                    line=dict(color=VIOLET, width=2))
+    fig.update_layout(template=TEMPLATE, title=title, height=380, yaxis_title="ms (median)")
+    return fig
+
+
+def tile_block_chart(d: pd.DataFrame, title: str = "E3c — candidate tile × block size") -> go.Figure:
+    if d.empty:
+        return _empty(title, "Run experiment group E3c.")
+    fig = go.Figure()
+    for i, (block, part) in enumerate(d.sort_values("cand_tile").groupby("block_size")):
+        fig.add_bar(x=[f"T = {int(t)}" for t in part["cand_tile"]], y=part["compute_median_ms"],
+                    name=f"block {int(block)}", marker_color=SERIES[i % len(SERIES)],
+                    customdata=part["regs_per_thread"],
+                    hovertemplate="%{x}<br>%{y:.3f} ms<br>%{customdata} regs/thread<extra></extra>",
+                    text=[f"{v:.1f}" for v in part["compute_median_ms"]], textposition="outside",
+                    cliponaxis=False)
+    fig.update_layout(template=TEMPLATE, title=title, height=360, barmode="group",
+                      yaxis_title="compute ms (median)")
+    return fig
+
+
+def registers_chart(d: pd.DataFrame, title: str = "Registers per thread and local memory") -> go.Figure:
+    data = d.dropna(subset=["regs_per_thread"]) if not d.empty else d
+    if data.empty:
+        return _empty(title, "No CUDA records with register counts.")
+    data = data.drop_duplicates("label")
+    spills = data["local_bytes"].fillna(0)
+    fig = go.Figure(go.Bar(x=data["label"], y=data["regs_per_thread"],
+                           marker_color=[BAD if s > 0 else BLUE for s in spills],
+                           text=[f"{int(r)}" + (f" · {int(s)} B local" if s > 0 else "")
+                                 for r, s in zip(data["regs_per_thread"], spills)],
+                           textposition="outside", cliponaxis=False))
+    fig.update_layout(template=TEMPLATE, title=title + " (red = spills to local memory)", height=360,
+                      yaxis_title="registers / thread", showlegend=False)
     return fig

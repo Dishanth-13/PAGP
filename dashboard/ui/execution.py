@@ -20,7 +20,7 @@ from typing import Callable, Optional
 
 from engine import runner
 from engine.native import (HIST_DEFAULT_RANGE, Distribution, HistMode, McMode, Mode, NativeEngine,
-                           ReduceMode, SortDistribution, SortMode)
+                           PopEvalMode, ReduceMode, SortDistribution, SortMode)
 
 from .workload_config import WORKLOADS, validate_config
 
@@ -32,6 +32,7 @@ _MODE_ENUMS = {
     "histogram": HistMode,
     "sorting": SortMode,
     "monte_carlo": McMode,
+    "popeval": PopEvalMode,
 }
 
 
@@ -73,6 +74,13 @@ def plan_runs(workload: str, cfg: dict) -> list[RunPlan]:
         for n in cfg["samples"]:
             points.append(({"samples": int(n), "cuda_block": int(cfg.get("cuda_block", 0)),
                             "cuda_grid": int(cfg.get("cuda_grid", 0))}, f"N={_fmt_n(int(n))}"))
+    elif workload == "popeval":
+        opts = {k: int(v) for k, v in (cfg.get("options") or {}).items() if v}
+        for n, pop in itertools.product(cfg["items"], cfg["populations"]):
+            points.append(({"n": int(n), "population": int(pop),
+                            "table_kind": cfg.get("table_kind", "realistic"),
+                            "population_kind": cfg.get("population_kind", "uniform"), "options": opts},
+                           f"N={_fmt_n(int(n))}, P={int(pop)}"))
     else:
         raise ValueError(f"unknown workload {workload!r}")
     plans = []
@@ -122,6 +130,12 @@ def _execute(workload: str, plan: RunPlan, cfg: dict, engine: Optional[NativeEng
     elif workload == "sorting":
         exp = runner.run_sorting_experiment(
             p["n"], distribution=SortDistribution[p["distribution"].upper()], **common)
+    elif workload == "popeval":
+        exp = runner.run_popeval_experiment(
+            p["n"], p["population"], table_kind=p["table_kind"], population_kind=p["population_kind"],
+            options=p["options"], **common)
+        extra.update(memory=exp.memory, resolved={r.mode.label: r.resolved for r in exp.results},
+                     cells=p["n"] * p["population"])
     else:
         exp = runner.run_monte_carlo_experiment(
             p["samples"], cuda_block_size=p["cuda_block"], cuda_grid_size=p["cuda_grid"], **common)

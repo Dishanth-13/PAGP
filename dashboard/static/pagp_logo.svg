@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="236" height="40" viewBox="0 0 236 40">
+  <rect x="0.5" y="4.5" width="31" height="31" rx="5" fill="#172130" stroke="#263345"/>
+  <rect x="7" y="11" width="7" height="7" rx="1" fill="#4C8DFF"/>
+  <rect x="18" y="11" width="7" height="7" rx="1" fill="#22D3EE"/>
+  <rect x="7" y="22" width="7" height="7" rx="1" fill="#22D3EE"/>
+  <rect x="18" y="22" width="7" height="7" rx="1" fill="#4C8DFF" opacity=".55"/>
+  <text x="42" y="20" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="#E8EEF7" letter-spacing=".5">PAGP</text>
+  <text x="42" y="33" font-family="Inter, Segoe UI, sans-serif" font-size="10" fill="#94A3B8">Parallel Computing Laboratory</text>
+</svg>

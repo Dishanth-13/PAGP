@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from engine.native import (HIST_DEFAULT_RANGE, HIST_MAX_BINS, Distribution, HistMode, McMode, Mode,
+from engine.native import (HIST_DEFAULT_RANGE, HIST_MAX_BINS, POPEVAL_EXACT_MAX_TABLE, POPEVAL_MAX_CELLS,
+                           POPEVAL_MAX_POPULATION, Distribution, HistMode, McMode, Mode, PopEvalMode,
                            ReduceMode, SortDistribution, SortMode)
 
 
@@ -122,9 +123,30 @@ WORKLOADS: dict[str, WorkloadSpec] = {
         notes=("All modes evaluate identical samples, so the inside count must match exactly. "
                "Accuracy depends on N and the seed, never on the implementation.",),
     ),
+    "popeval": WorkloadSpec(
+        key="popeval",
+        title="Population Fitness Evaluation",
+        short="P candidates × N items → 11 aggregates",
+        description="Evaluates a population of P candidate storage-tier placements over N data items "
+                    "(TierMind model): per candidate, cost, weighted latency, moved bytes, per-tier GB and "
+                    "IOPS and the critical / invalid counts. Irregular, table-driven and memory-bound.",
+        modes=(
+            _m(PopEvalMode.SEQUENTIAL, "Sequential CPU", "Per-candidate loop over all items; the speedup baseline."),
+            _m(PopEvalMode.OPENMP, "OpenMP CPU", "Population-parallel (bit-identical to sequential) or "
+                                                 "item-parallel with per-thread partial rows."),
+            _m(PopEvalMode.CUDA_BASIC, "Basic CUDA (S0)", "int32 genes, AoS tables re-uploaded every run, "
+                                                          "shared-memory tree, deterministic two-stage reduction."),
+            _m(PopEvalMode.CUDA_OPTIMIZED, "Optimized CUDA", "Candidate tiling, SoA, uint8 genes, resident tables, "
+                                                             "warp shuffles, optional FP64 atomics."),
+        ),
+        throughput_key="throughput_mitems", throughput_unit="Mitem/s", size_label="items N",
+        notes=("Every measured run is validated against a compensated sequential reference: bit-exactly on "
+               "exact-integer tables, within the floating-point reduction bound on realistic tables.",
+               "Mitem/s = P·N item-candidate evaluations per second of compute (kernel) time."),
+    ),
 }
 
-WORKLOAD_ORDER = ("matmul", "reduction", "histogram", "sorting", "monte_carlo")
+WORKLOAD_ORDER = ("matmul", "reduction", "histogram", "sorting", "monte_carlo", "popeval")
 
 # --------------------------------------------------------------- parameters
 MATMUL_PRESETS = (128, 256, 512, 1024, 2048)
@@ -136,6 +158,30 @@ HIST_BIN_PRESETS = (16, 64, 256, 1024)
 THREAD_PRESETS = (1, 2, 4, 6, 8, 12, 16)
 REDUCTION_INPUTS = ("random", "zeros", "ones", "alternating")
 HIST_DISTRIBUTIONS = tuple(d.label for d in Distribution)
+POPEVAL_ITEM_PRESETS = (10_000, 100_000, 1_000_000)
+POPEVAL_POP_PRESETS = (16, 64, 256, 1024)
+POPEVAL_POPULATION_KINDS = ("uniform", "near_current", "single_tier")
+POPEVAL_TABLE_KINDS = ("realistic", "exact")
+# Spec switches and their accepted values (0 = mode default), from popeval_spec.cpp.
+POPEVAL_OPTION_CHOICES = {
+    "omp_strategy": {0: "default (population)", 1: "population-parallel", 2: "item-parallel"},
+    "omp_schedule": {0: "default (static)", 1: "static", 2: "dynamic"},
+    "cand_tile": {0: "default (T = 2)", 1: "T = 1", 2: "T = 2", 4: "T = 4", 8: "T = 8"},
+    "layout": {0: "default (SoA)", 1: "AoS", 2: "SoA"},
+    "gene_bytes": {0: "default (uint8)", 1: "uint8 (1 byte)", 4: "int32 (4 bytes)"},
+    "tables": {0: "default (resident)", 1: "resident (uploaded once)", 2: "re-uploaded every run"},
+    "block_reduce": {0: "default (warp shuffle)", 1: "shared-memory tree", 2: "warp shuffle"},
+    "final_reduce": {0: "default (two-stage)", 1: "deterministic two-stage", 2: "FP64 atomics"},
+}
+POPEVAL_MODE3_SWITCHES = ("cand_tile", "layout", "gene_bytes", "tables", "block_reduce", "final_reduce")
+# Register-limited block sizes of the mode-3 kernels per tile, measured on
+# sm_86 (docs/workload6_spec.md, section 6a). Up to SAFE every switch
+# combination runs; above MAX none does; in between it depends on the other
+# switches. The engine is the authority: it rejects an unsupported block with
+# INVALID_ARGUMENT and never adapts it.
+POPEVAL_TILE_SAFE_BLOCK = {1: 1024, 2: 640, 4: 384, 8: 256}
+POPEVAL_TILE_MAX_BLOCK = {1: 1024, 2: 768, 4: 512, 8: 256}
+POPEVAL_DEFAULT_TILE = 2
 SORT_DISTRIBUTIONS = tuple(d.label for d in SortDistribution)
 
 # Interactive limits. Native limits are larger; these keep a single run (all
@@ -147,6 +193,9 @@ LIMITS: dict[str, Any] = {
     "histogram_n": 100_000_000,    # native: <= 2^31 - 1
     "sorting_n": 50_000_000,       # std::sort of 5e7 keys ~ 5 s per repetition
     "mc_samples": 10_000_000_000,  # native: <= 2^62; larger risks the ~2 s Windows GPU watchdog
+    "popeval_items": 4_000_000,    # native: <= 2^31 - 1
+    "popeval_population": 4096,    # native: <= 65535
+    "popeval_cells": 256_000_000,  # P*N; native <= 2^31 - 1. Sequential runs ~150 Mitem/s (~1.7 s / rep)
     "threads": 64,
     "repetitions": 50,
     "warmup": 10,
@@ -278,10 +327,70 @@ def validate_config(workload: str, cfg: dict, cuda_available: bool) -> Validatio
         if any(int(n) >= 1_000_000_000 for n in samples if str(n).isdigit()) and "sequential" in modes:
             v.warnings.append("≥ 10⁹ samples: the sequential CPU run takes several seconds per repetition.")
 
+    elif workload == "popeval":
+        _validate_popeval(v, cfg, modes)
+
     if v.ok and count_runs(workload, cfg) > LIMITS["max_runs"]:
         v.errors.append(f"This configuration expands to {count_runs(workload, cfg)} runs; "
                         f"the limit is {LIMITS['max_runs']}. Reduce the number of sweep values.")
     return v
+
+
+def popeval_block_limit(cand_tile: int, safe: bool = False) -> int:
+    """Measured block limit of a mode-3 tile (0 = default tile)."""
+    table = POPEVAL_TILE_SAFE_BLOCK if safe else POPEVAL_TILE_MAX_BLOCK
+    return table[cand_tile or POPEVAL_DEFAULT_TILE]
+
+
+def _validate_popeval(v: ValidationResult, cfg: dict, modes: list) -> None:
+    items = cfg.get("items") or []
+    pops = cfg.get("populations") or []
+    if not items:
+        v.errors.append("Choose at least one item count N.")
+    if not pops:
+        v.errors.append("Choose at least one population size P.")
+    ok_items = [n for n in (_check_int(v, "Items N", n, 1, LIMITS["popeval_items"]) for n in items) if n]
+    ok_pops = [p for p in (_check_int(v, "Population P", p, 1, min(LIMITS["popeval_population"],
+                                                                     POPEVAL_MAX_POPULATION)) for p in pops) if p]
+    cap = min(LIMITS["popeval_cells"], POPEVAL_MAX_CELLS)
+    for n in ok_items:
+        for p in ok_pops:
+            if n * p > cap:
+                v.errors.append(f"P·N = {p:,}·{n:,} = {p * n:,} exceeds the interactive limit of {cap:,} "
+                                "item-candidate cells.")
+    table_kind = cfg.get("table_kind", "realistic")
+    if table_kind not in POPEVAL_TABLE_KINDS:
+        v.errors.append(f"Unknown table kind {table_kind!r}.")
+    elif table_kind == "exact" and any(n > POPEVAL_EXACT_MAX_TABLE for n in ok_items):
+        v.errors.append(f"Exact-integer tables support N ≤ {POPEVAL_EXACT_MAX_TABLE:,} items.")
+    if cfg.get("population_kind", "uniform") not in POPEVAL_POPULATION_KINDS:
+        v.errors.append(f"Unknown population kind {cfg.get('population_kind')!r}.")
+    opts = cfg.get("options") or {}
+    for key, value in opts.items():
+        if key in POPEVAL_OPTION_CHOICES:
+            if value not in POPEVAL_OPTION_CHOICES[key]:
+                v.errors.append(f"{key} must be one of {sorted(POPEVAL_OPTION_CHOICES[key])} (got {value!r}).")
+        elif key == "cuda_block_size":
+            b = _check_int(v, "CUDA block size", value, 0, 1024)
+            if b not in (None, 0) and (b < 32 or b % 32 != 0):
+                v.errors.append("CUDA block size must be 0 (default 256) or a multiple of 32 in [32, 1024].")
+        elif key == "grid_items":
+            _check_int(v, "CUDA grid size", value, 0, 1_000_000)
+        else:
+            v.errors.append(f"Unknown population-fitness option {key!r}.")
+    block = opts.get("cuda_block_size") or 256
+    tile = opts.get("cand_tile", 0)
+    if "cuda_optimized" in modes and tile in POPEVAL_OPTION_CHOICES["cand_tile"]:
+        name = POPEVAL_OPTION_CHOICES["cand_tile"][tile]
+        if block > popeval_block_limit(tile):
+            v.errors.append(f"Block {block} is not available with {name}: the kernel's register use allows at "
+                            f"most {popeval_block_limit(tile)} threads per block. Choose a smaller block or tile.")
+        elif block > popeval_block_limit(tile, safe=True):
+            v.warnings.append(f"Block {block} with {name} is above the size every switch combination supports "
+                              f"({popeval_block_limit(tile, safe=True)}); if this combination needs more "
+                              "registers the engine reports it as unsupported (never adapted).")
+    if any(n * p > 50_000_000 for n in ok_items for p in ok_pops) and "sequential" in modes:
+        v.warnings.append("P·N above 5·10⁷: the sequential CPU run takes about a second per repetition.")
 
 
 def count_runs(workload: str, cfg: dict) -> int:
@@ -297,6 +406,8 @@ def count_runs(workload: str, cfg: dict) -> int:
                  * len(cfg.get("distributions") or []))
     elif workload == "sorting":
         sizes = len(cfg.get("lengths") or []) * len(cfg.get("distributions") or [])
+    elif workload == "popeval":
+        sizes = len(cfg.get("items") or []) * len(cfg.get("populations") or [])
     else:
         sizes = len(cfg.get("samples") or [])
     return sizes * threads

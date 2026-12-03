@@ -24,8 +24,41 @@ FLAT_COLUMNS = [
     "speedup", "kernel_speedup", "efficiency",
     "throughput", "throughput_unit",
     "m", "n", "k", "bins", "distribution", "input", "samples", "seed", "repetitions",
-    "max_bin_share", "pi_estimate", "std_error", "abs_error", "message",
+    "max_bin_share", "pi_estimate", "std_error", "abs_error",
+    # population fitness evaluation (None for the other workloads)
+    "population", "table_kind", "population_kind", "variant",
+    "omp_strategy", "omp_schedule", "cand_tile", "layout", "gene_bytes", "tables", "block_reduce",
+    "final_reduce", "block_size", "grid_size", "regs_per_thread", "local_bytes", "table_upload_ms",
+    "max_error_ratio", "host_bytes", "device_bytes",
+    "transfer_overhead", "message",
 ]
+
+_RESOLVED_KEYS = ("omp_strategy", "omp_schedule", "cand_tile", "layout", "gene_bytes", "tables",
+                  "block_reduce", "final_reduce")
+_SWITCH_NAMES = {"omp_strategy": {1: "pop", 2: "item"}, "omp_schedule": {1: "static", 2: "dynamic"},
+                 "cand_tile": None, "layout": {1: "AoS", 2: "SoA"}, "gene_bytes": {1: "u8", 4: "i32"},
+                 "tables": {1: "resident", 2: "re-upload"}, "block_reduce": {1: "tree", 2: "shuffle"},
+                 "final_reduce": {1: "2-stage", 2: "atomics"}}
+
+
+def variant_label(mode: str, resolved: dict, block_size=None) -> str:
+    """Short description of the switches a popeval mode actually ran with
+    (from the engine's resolved spec, not from the request)."""
+    if not resolved:
+        return ""
+    if mode == "openmp":
+        return (f"{_SWITCH_NAMES['omp_strategy'].get(resolved.get('omp_strategy'), '?')}/"
+                f"{_SWITCH_NAMES['omp_schedule'].get(resolved.get('omp_schedule'), '?')}")
+    if mode == "cuda_optimized":
+        parts = [f"T{resolved.get('cand_tile')}"]
+        for key in ("layout", "gene_bytes", "tables", "block_reduce", "final_reduce"):
+            parts.append(_SWITCH_NAMES[key].get(resolved.get(key), "?"))
+        if block_size:
+            parts.append(f"b{block_size}")
+        return " ".join(parts)
+    if mode == "cuda_basic":
+        return f"S0 b{block_size}" if block_size else "S0"
+    return ""
 
 
 def next_experiment_id(history: list[dict]) -> str:
@@ -57,6 +90,13 @@ def flatten(history: Iterable[dict]) -> pd.DataFrame:
                 except KeyError:
                     mode_opt = None
                 tput_key = spec.throughput_key if spec else None
+                resolved = (extra.get("resolved") or {}).get(mode) or {}
+                is_cuda = bool(mode_opt.is_cuda) if mode_opt else False
+                overhead = row.get("transfer_overhead")
+                if (overhead is None and is_cuda and row.get("status") == "OK"
+                        and row.get("compute_median_ms") and row.get("end_to_end_ms")):
+                    # same definition as metrics.summarize for Workload 6: (e2e - compute) / e2e
+                    overhead = 1.0 - row["compute_median_ms"] / row["end_to_end_ms"]
                 records.append({
                     "experiment_id": exp["id"],
                     "created": exp["created"],
@@ -89,13 +129,30 @@ def flatten(history: Iterable[dict]) -> pd.DataFrame:
                     "std_error": row.get("std_error"),
                     "abs_error": extra.get("abs_error") if exp["workload"] == "monte_carlo"
                     else row.get("max_abs_error"),
+                    "population": p.get("population"),
+                    "table_kind": p.get("table_kind"),
+                    "population_kind": p.get("population_kind"),
+                    "variant": variant_label(mode, resolved, row.get("block_size")),
+                    **{k: resolved.get(k) for k in _RESOLVED_KEYS},
+                    "block_size": row.get("block_size"),
+                    "grid_size": row.get("grid_size"),
+                    "regs_per_thread": row.get("regs_per_thread"),
+                    "local_bytes": row.get("local_bytes"),
+                    "table_upload_ms": row.get("table_upload_ms"),
+                    "max_error_ratio": row.get("max_error_ratio"),
+                    "host_bytes": row.get("host_bytes"),
+                    "device_bytes": row.get("device_bytes"),
+                    "transfer_overhead": overhead,
                     "message": row.get("message"),
                 })
     df = pd.DataFrame.from_records(records, columns=FLAT_COLUMNS)
     # Numeric columns: None -> NaN (missing), never 0.
     for col in ("size", "threads", "compute_median_ms", "compute_min_ms", "compute_stddev_ms", "h2d_ms",
                 "d2h_ms", "end_to_end_ms", "speedup", "kernel_speedup", "efficiency", "throughput",
-                "m", "n", "k", "bins", "samples", "max_bin_share", "pi_estimate", "std_error", "abs_error"):
+                "m", "n", "k", "bins", "samples", "max_bin_share", "pi_estimate", "std_error", "abs_error",
+                "population", "cand_tile", "layout", "gene_bytes", "tables", "block_reduce", "final_reduce",
+                "omp_strategy", "omp_schedule", "block_size", "grid_size", "regs_per_thread", "local_bytes",
+                "table_upload_ms", "max_error_ratio", "host_bytes", "device_bytes", "transfer_overhead"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
 
@@ -108,23 +165,31 @@ def to_csv(history: Iterable[dict]) -> str:
 
 
 def summary_table(history: Iterable[dict]) -> pd.DataFrame:
-    """One row per experiment for the history browser."""
+    """One row per experiment for the history browser (numbers stay numeric
+    so the table can be sorted; a missing value stays empty)."""
     rows = []
     for e in history:
         n_rows = sum(len(r["rows"]) for r in e["runs"])
         valid = sum(1 for r in e["runs"] for row in r["rows"] if row.get("valid"))
+        oks = [row for r in e["runs"] for row in r["rows"] if row.get("status") == "OK"]
+        speed = [row["speedup"] for row in oks if row.get("speedup") is not None and row["mode"] != "sequential"]
+        e2e = [row["end_to_end_ms"] for row in oks if row.get("end_to_end_ms") is not None]
+        labels = [r["label"] for r in e["runs"]]
         rows.append({
             "ID": e["id"],
             "Time": e["created"],
             "Workload": e["workload_title"],
+            "Inputs": "; ".join(labels[:3]) + (f" (+{len(labels) - 3})" if len(labels) > 3 else ""),
             "Algorithms": ", ".join(e["modes"]),
             "Runs": len(e["runs"]),
             "Results valid": f"{valid}/{n_rows}",
+            "Best speedup": max(speed) if speed else None,
+            "Fastest e2e (ms)": min(e2e) if e2e else None,
             "Status": e["status"],
             "Duration (s)": e["duration_s"],
         })
-    return pd.DataFrame(rows, columns=["ID", "Time", "Workload", "Algorithms", "Runs", "Results valid",
-                                       "Status", "Duration (s)"])
+    return pd.DataFrame(rows, columns=["ID", "Time", "Workload", "Inputs", "Algorithms", "Runs", "Results valid",
+                                       "Best speedup", "Fastest e2e (ms)", "Status", "Duration (s)"])
 
 
 # Parameters that make two runs of the same workload comparable.
@@ -134,6 +199,7 @@ _CONFIG_KEYS = {
     "histogram": ("n", "bins", "distribution"),
     "sorting": ("n", "distribution"),
     "monte_carlo": ("samples",),
+    "popeval": ("n", "population", "table_kind", "population_kind", "options"),
 }
 
 

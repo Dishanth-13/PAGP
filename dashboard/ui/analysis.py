@@ -8,6 +8,7 @@ mechanism that the measurement is consistent with, not as universal truths.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import pandas as pd
 
@@ -18,6 +19,7 @@ class Observation:
     topic: str
     text: str
     kind: str = "info"   # info | good | warning
+    evidence: str = ""   # the configurations / records the text is computed from
 
 
 def _ok(df: pd.DataFrame) -> pd.DataFrame:
@@ -197,7 +199,157 @@ def workload_specific(df: pd.DataFrame) -> list[Observation]:
     return out
 
 
+def popeval_session(df: pd.DataFrame) -> list[Observation]:
+    """Workload 6 comparisons inside the session (same N, P and table kind only)."""
+    out = []
+    data = _ok(df)
+    pe = data[data["workload"] == "popeval"]
+    if pe.empty:
+        return out
+    for (n, pop, tk), part in pe.groupby(["n", "population", "table_kind"]):
+        cell = f"N={n:,.0f}, P={pop:,.0f}, {tk} tables"
+        # basic vs optimized CUDA
+        b = part[part["mode"] == "cuda_basic"]
+        o = part[part["mode"] == "cuda_optimized"]
+        if not b.empty and not o.empty:
+            kb, ko = b["compute_median_ms"].min(), o["compute_median_ms"].min()
+            eb, eo = b["end_to_end_ms"].min(), o["end_to_end_ms"].min()
+            best = o.loc[o["compute_median_ms"].idxmin()]
+            out.append(Observation(
+                "popeval", "CUDA optimization benefit",
+                f"{cell}: the optimized kernel ({best['variant']}) needs {ko:.3g} ms vs {kb:.3g} ms for the S0 "
+                f"baseline ({kb / ko:.2f}× kernel); end-to-end {eb:.3g} → {eo:.3g} ms ({eb / eo:.2f}×).",
+                "good" if kb / ko > 1 else "warning",
+                evidence=f"fastest of {len(b)} basic and {len(o)} optimized result(s) for {cell}"))
+        # OpenMP strategies
+        omp = part[part["mode"] == "openmp"].dropna(subset=["omp_strategy"])
+        if omp["omp_strategy"].nunique() >= 2:
+            by = omp.groupby("omp_strategy")["compute_median_ms"].median()
+            names = {1: "population-parallel", 2: "item-parallel"}
+            fast, slow = by.idxmin(), by.idxmax()
+            out.append(Observation(
+                "popeval", "OpenMP strategy",
+                f"{cell}: {names.get(int(fast))} took {by[fast]:.3g} ms vs {by[slow]:.3g} ms for "
+                f"{names.get(int(slow))} ({by[slow] / by[fast]:.2f}×). With P={pop:,.0f} candidates "
+                + ("there are enough independent candidates to keep every thread busy."
+                   if int(fast) == 1 else "splitting the items gives more parallel work than the candidates do."),
+                "info", evidence=f"median over {len(omp)} OpenMP result(s), thread counts "
+                                 f"{sorted(int(t) for t in omp['threads'].dropna().unique())}"))
+        # resident vs re-uploaded tables
+        tab = o.dropna(subset=["tables"])
+        if tab["tables"].nunique() >= 2:
+            by = tab.groupby("tables")[["end_to_end_ms", "h2d_ms"]].median()
+            if 1 in by.index and 2 in by.index:
+                out.append(Observation(
+                    "popeval", "Resident tables",
+                    f"{cell}: resident tables cut the median end-to-end time from {by.loc[2, 'end_to_end_ms']:.3g} ms "
+                    f"to {by.loc[1, 'end_to_end_ms']:.3g} ms (H2D {by.loc[2, 'h2d_ms']:.3g} → "
+                    f"{by.loc[1, 'h2d_ms']:.3g} ms): the 68·N-byte tables are uploaded once instead of every run.",
+                    "good" if by.loc[1, "end_to_end_ms"] < by.loc[2, "end_to_end_ms"] else "info",
+                    evidence="Optimized CUDA results with tables = resident and re-uploaded"))
+    return out
+
+
+def driver_observations(dd: pd.DataFrame) -> list[Observation]:
+    """Observations from completed experiment-driver records (E3a/E3b/E3c/E4)."""
+    out = []
+    if dd is None or dd.empty:
+        return out
+    ok = dd[dd["status"] == "completed"]
+    a = ok[ok["group"] == "E3a"].dropna(subset=["stage"])
+    if a["stage"].nunique() >= 2:
+        a = a.assign(order=a["stage"].str[1].astype(int)).sort_values("order")
+        t = a.set_index("stage")["compute_median_ms"]
+        steps = [(prev, cur, t[prev] / t[cur]) for prev, cur in zip(t.index[:-1], t.index[1:])]
+        best = max(steps, key=lambda x: x[2])
+        worst = min(steps, key=lambda x: x[2])
+        text = (f"Ablation at N={a['n_items'].iloc[0]:,.0f}, P={a['population'].iloc[0]:,.0f}: kernel time "
+                f"{t.iloc[0]:.3g} ms ({t.index[0]}) → {t.iloc[-1]:.3g} ms ({t.index[-1]}), "
+                f"{t.iloc[0] / t.iloc[-1]:.2f}× overall. Largest single step: {best[0]}→{best[1]} "
+                f"({best[2]:.2f}×).")
+        if worst[2] < 1:
+            text += f" {worst[0]}→{worst[1]} made the kernel slower ({worst[2]:.2f}×)."
+        out.append(Observation("popeval", "CUDA optimization ablation", text, "good",
+                               evidence="E3a records: " + ", ".join(f"{k} {v:.3g} ms" for k, v in t.items())))
+    b = ok[ok["group"] == "E3b"]
+    if len(b) >= 2 and not a.empty and "S5" in set(a["stage"]):
+        s5 = a[a["stage"] == "S5"]["compute_median_ms"].iloc[0]
+        b = b.assign(cost=b["compute_median_ms"] / s5).sort_values("cost", ascending=False)
+        top = b.iloc[0]
+        out.append(Observation("popeval", "Most important optimization",
+                               f"Removing one switch from S5 ({s5:.3g} ms): the largest slowdown comes from "
+                               f"'{top['label']}' ({top['compute_median_ms']:.3g} ms, {top['cost']:.2f}×).",
+                               "info", evidence="E3b: " + ", ".join(f"{r.label} {r.compute_median_ms:.3g} ms"
+                                                                    for r in b.itertuples())))
+    c = ok[ok["group"] == "E3c"]
+    if len(c) >= 2:
+        best = c.loc[c["compute_median_ms"].idxmin()]
+        worst = c.loc[c["compute_median_ms"].idxmax()]
+        out.append(Observation("popeval", "Candidate tiling",
+                               f"Fastest tile/block: T={best['cand_tile']:.0f}, block {best['block_size']:.0f} "
+                               f"({best['compute_median_ms']:.3g} ms, {best['regs_per_thread']:.0f} regs/thread) vs "
+                               f"slowest T={worst['cand_tile']:.0f}, block {worst['block_size']:.0f} "
+                               f"({worst['compute_median_ms']:.3g} ms): reusing each item's table data for several "
+                               f"candidates trades registers for fewer table loads.", "info",
+                               evidence=f"{len(c)} E3c records"))
+    e4 = ok[ok["group"] == "E4"]
+    if len(e4) >= 2:
+        best = e4.loc[e4["compute_median_ms"].idxmin()]
+        worst = e4.loc[e4["compute_median_ms"].idxmax()]
+        out.append(Observation("popeval", "Block size",
+                               f"Mode 3 defaults: block {best['block_size']:.0f} is fastest "
+                               f"({best['compute_median_ms']:.3g} ms), block {worst['block_size']:.0f} slowest "
+                               f"({worst['compute_median_ms']:.3g} ms, {worst['compute_median_ms'] / best['compute_median_ms']:.2f}×).",
+                               "warning" if best["block_size"] != 256 else "info",
+                               evidence=", ".join(f"block {r.block_size:.0f}: {r.compute_median_ms:.3g} ms"
+                                                  for r in e4.sort_values("block_size").itertuples())))
+    cuda = ok.dropna(subset=["regs_per_thread"])
+    if not cuda.empty:
+        spills = cuda[cuda["local_bytes"].fillna(0) > 0]
+        out.append(Observation("popeval", "Registers and spills",
+                               f"{cuda['regs_per_thread'].min():.0f}–{cuda['regs_per_thread'].max():.0f} registers "
+                               f"per thread across {len(cuda)} CUDA record(s); "
+                               + (f"{len(spills)} spill to local memory." if len(spills) else "none spills to local memory."),
+                               "warning" if len(spills) else "good", evidence="cudaFuncGetAttributes per record"))
+    share = ok.dropna(subset=["transfer_share"])
+    if not share.empty:
+        out.append(Observation("popeval", "GPU transfer overhead",
+                               f"In the driver records {share['transfer_share'].median():.0%} of the end-to-end time "
+                               f"is spent outside the kernels (median; range {share['transfer_share'].min():.0%}–"
+                               f"{share['transfer_share'].max():.0%}); per run the median H2D copy takes "
+                               f"{share['h2d_median_ms'].median():.3g} ms and D2H "
+                               f"{share['d2h_median_ms'].median():.3g} ms.", "warning"
+                               if share["transfer_share"].median() > 0.3 else "info",
+                               evidence=f"{len(share)} completed CUDA records"))
+    return out
+
+
+def missing_experiments(df: pd.DataFrame, workload: str, dd: Optional[pd.DataFrame] = None) -> list[str]:
+    """What to run for the analyses that have no data yet."""
+    need = []
+    data = _ok(df[df["workload"] == workload]) if not df.empty else df
+    if data.empty:
+        return [f"Run at least one {workload} experiment with Sequential CPU included."]
+    if data["size"].nunique() < 2:
+        need.append("Several problem sizes in one experiment (scaling, crossover).")
+    if data[data["mode"] == "openmp"]["threads"].nunique() < 2:
+        need.append("OpenMP with two or more thread counts (thread scalability, efficiency).")
+    if not (data["mode"] == "sequential").any():
+        need.append("Sequential CPU in the same run (speedups and efficiency).")
+    if not data["is_cuda"].astype(bool).any():
+        need.append("A CUDA mode (kernel vs end-to-end, transfer overhead), if a GPU is available.")
+    if workload == "popeval":
+        if dd is None or dd.empty or not (dd["group"] == "E3a").any():
+            need.append("Driver group E3a for the S0–S6 ablation: python -m engine.popeval_experiments --group E3a")
+        if dd is None or dd.empty or not (dd["group"] == "E3b").any():
+            need.append("Driver group E3b for the leave-one-out analysis (--group E3b).")
+        if dd is None or dd.empty or not (dd["group"] == "E2").any():
+            need.append("Driver group E2 for OpenMP strategy × schedule × threads (--group E2).")
+    return need
+
+
 def all_observations(df: pd.DataFrame) -> list[Observation]:
     if df.empty:
         return []
-    return crossover(df) + transfer_overhead(df) + thread_scaling(df) + workload_specific(df)
+    return (crossover(df) + transfer_overhead(df) + thread_scaling(df) + workload_specific(df)
+            + popeval_session(df))

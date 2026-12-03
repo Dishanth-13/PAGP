@@ -27,6 +27,14 @@ class Environment:
     cuda_available: bool = False
     cuda_message: str = ""
     cuda: dict = field(default_factory=dict)
+    build: dict = field(default_factory=dict)      # PclBuildInfo (compiler, CUDA arch, flags)
+
+    @property
+    def cuda_versions(self) -> str:
+        rt, drv = self.cuda.get("runtime_version") or 0, self.cuda.get("driver_version") or 0
+        if not rt and not drv:
+            return "—"
+        return f"runtime {rt // 1000}.{(rt % 1000) // 10} · driver {drv // 1000}.{(drv % 1000) // 10}"
 
     @property
     def openmp_label(self) -> str:
@@ -56,7 +64,7 @@ def _environment() -> Environment:
     return Environment(
         engine_ok=True, dll_path=str(eng.path), api_version=eng.api_version(),
         openmp_version=eng.openmp_version(), openmp_max_threads=eng.openmp_max_threads(),
-        cuda_available=probe.available, cuda_message=probe.message, cuda=cuda,
+        cuda_available=probe.available, cuda_message=probe.message, cuda=cuda, build=eng.build_info(),
     )
 
 

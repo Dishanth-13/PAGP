@@ -7,12 +7,12 @@ import pandas as pd
 import streamlit as st
 
 from . import charts
-from .components import badge, chips, fmt, metric_card
+from .components import badge, chips, fmt, fmt_bytes, metric_card
 from .history import flatten
 from .workload_config import WORKLOADS
 
 
-def results_table(df: pd.DataFrame, unit: str) -> pd.DataFrame:
+def results_table(df: pd.DataFrame, unit: str, workload: str = "") -> pd.DataFrame:
     """Display table: strings, with '—' for anything not measured."""
     out = pd.DataFrame({
         "Algorithm": df["mode_title"],
@@ -30,7 +30,19 @@ def results_table(df: pd.DataFrame, unit: str) -> pd.DataFrame:
         "Kernel speedup": [fmt(v, ".2f", "×") for v in df["kernel_speedup"]],
         "OpenMP efficiency": [fmt(v * 100 if v == v and v is not None else None, ".1f", "%") for v in df["efficiency"]],
         f"Throughput ({unit})": [fmt(v, ",.4g") for v in df["throughput"]],
+        "Transfer overhead": [fmt(v * 100 if v == v and v is not None else None, ".1f", "%")
+                              for v in df["transfer_overhead"]],
     })
+    if workload == "popeval" or (workload == "" and df["population"].notna().any()):
+        out.insert(1, "Variant", [v or "—" for v in df["variant"]])
+        out["Table upload (ms, once)"] = [fmt(v, ".3g") for v in df["table_upload_ms"]]
+        out["Block × grid"] = [f"{int(b)} × {int(g)}" if b == b and g == g and b is not None else "—"
+                               for b, g in zip(df["block_size"], df["grid_size"])]
+        out["Regs / thread"] = [fmt(v, ".0f") for v in df["regs_per_thread"]]
+        out["Local (B)"] = [fmt(v, ".0f") for v in df["local_bytes"]]
+        out["Max error / bound"] = [fmt(v, ".2e") for v in df["max_error_ratio"]]
+        out["Host memory"] = [fmt_bytes(v) for v in df["host_bytes"]]
+        out["Device memory"] = [fmt_bytes(v) for v in df["device_bytes"]]
     return out
 
 
@@ -90,7 +102,9 @@ def render_run(workload: str, record: dict, run_index: int, key: str) -> None:
             st.warning(f"{r['mode_title']}: CUDA unavailable — not executed (no CPU fallback). {r['message']}")
         else:
             st.error(f"{r['mode_title']}: {r['status']} — {r['message']}")
-    st.dataframe(results_table(df, spec.throughput_unit), hide_index=True, use_container_width=True)
+    if workload == "popeval":
+        _popeval_cards(df)
+    st.dataframe(results_table(df, spec.throughput_unit, workload), hide_index=True, use_container_width=True)
     st.caption("CPU modes: *compute* = the whole computation. CUDA modes: *compute* = kernel only (CUDA events); "
                "*end-to-end* adds host↔device transfers. Speedup = T_sequential / T_end-to-end. "
                "'—' = not applicable or not measured.")
@@ -100,7 +114,23 @@ def render_run(workload: str, record: dict, run_index: int, key: str) -> None:
         tabs.insert(0, "Distribution")
     if workload == "reduction":
         tabs.append("Accuracy")
+    has_gpu = bool(df["is_cuda"].astype(bool).any() and df["status"].eq("OK").any())
+    if has_gpu:
+        tabs += ["Kernel vs end-to-end", "Transfer overhead"]
+    if workload == "popeval":
+        tabs.append("Memory")
     t = st.tabs(tabs)
+    by_name = dict(zip(tabs, t))
+    if has_gpu:
+        with by_name["Kernel vs end-to-end"]:
+            st.plotly_chart(charts.compute_vs_e2e(df), use_container_width=True, key=f"{key}_kve")
+        with by_name["Transfer overhead"]:
+            st.plotly_chart(charts.overhead_bars(df), use_container_width=True, key=f"{key}_ovh")
+    if workload == "popeval":
+        with by_name["Memory"]:
+            st.plotly_chart(charts.memory_bars(df), use_container_width=True, key=f"{key}_mem")
+            st.caption("Native memory estimate of each benchmark call, including the caller's buffers "
+                       "(checked before the run; a mode that does not fit is not run).")
     i = 0
     if workload == "histogram":
         with t[i]:
@@ -125,6 +155,35 @@ def render_run(workload: str, record: dict, run_index: int, key: str) -> None:
             ex = run.get("extra", {})
             st.caption(f"Reference sum {ex.get('reference_sum')!r}. Every mode must lie within the worst-case "
                        "summation error bound; different summation orders may differ in the last bits.")
+
+
+def _popeval_cards(df: pd.DataFrame) -> None:
+    ok = df[df["status"] == "OK"]
+    gpu = ok[ok["is_cuda"].astype(bool)]
+    if gpu.empty:
+        return
+    cols = st.columns(4)
+    best = gpu.loc[gpu["compute_median_ms"].idxmin()]
+    with cols[0]:
+        metric_card("Fastest CUDA kernel", f"{best['compute_median_ms']:.4g} ms", best["variant"] or best["mode_title"],
+                    "cyan")
+    with cols[1]:
+        ov = gpu.dropna(subset=["transfer_overhead"])
+        metric_card("Transfer overhead", fmt(ov["transfer_overhead"].min() * 100 if not ov.empty else None, ".1f", "%")
+                    + (f" – {ov['transfer_overhead'].max() * 100:.1f}%" if len(ov) > 1 else ""),
+                    "share of end-to-end outside the kernels", "warn")
+    with cols[2]:
+        up = gpu.dropna(subset=["table_upload_ms"])
+        metric_card("Resident-table upload", fmt(up["table_upload_ms"].min() if not up.empty else None, ".3g", " ms"),
+                    "one-time, excluded from end-to-end" if not up.empty else "tables re-uploaded every run",
+                    "violet")
+    with cols[3]:
+        rg = gpu.dropna(subset=["regs_per_thread"])
+        spill = rg["local_bytes"].fillna(0).max() if not rg.empty else None
+        metric_card("Registers / thread", " / ".join(f"{int(v)}" for v in rg["regs_per_thread"]) or "—",
+                    ("no spills" if spill == 0 else f"{spill:.0f} B local memory") if spill is not None else "",
+                    "good" if spill == 0 else "bad")
+    st.markdown("")
 
 
 def render_sweep(workload: str, record: dict, key: str) -> None:
@@ -164,6 +223,10 @@ def render_sweep(workload: str, record: dict, key: str) -> None:
         if not pts.empty:
             panels.append(("Accuracy vs N", charts.mc_accuracy(pts.drop_duplicates("samples"))))
             panels.append(("Error vs SE", charts.mc_error(pts.drop_duplicates("samples"))))
+    if workload == "popeval" and df["population"].nunique() >= 2:
+        panels.append(("Population size", charts.category_bars(
+            df, "population", "compute_median_ms", order, "Compute / kernel time by population size P", "ms",
+            log_y=True)))
     if df[df["mode"] == "openmp"]["threads"].nunique() >= 2:   # OpenMP thread sweep only
         panels.append(("Thread scaling", charts.efficiency_vs_threads(df)))
     if not panels:
@@ -180,7 +243,7 @@ def render_experiment(record: dict, key: str) -> None:
     status_kind = {"ok": "ok", "partial": "warn", "failed": "bad"}[record["status"]]
     st.markdown(
         badge(record["id"], "info") + badge(record["status"].upper(), status_kind) +
-        f" &nbsp;<span style='color:#8592A8'>{record['created']} · {record['duration_s']:.1f} s · "
+        f" &nbsp;<span style='color:var(--muted)'>{record['created']} · {record['duration_s']:.1f} s · "
         f"seed {record['seed']} · {record['repetitions']} repetitions"
         f"{' · warm-up ' + str(record['warmup']) if record['warmup'] is not None else ' · default warm-up'}</span>",
         unsafe_allow_html=True)
