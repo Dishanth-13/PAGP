@@ -118,7 +118,7 @@ std::string not_implemented(int32_t mode) {
 }
 
 bool mode_implemented(int32_t mode) {
-    return mode == PCL_MODE_SEQUENTIAL;
+    return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP;
 }
 
 // Per-run validation of the measured runs of one benchmark.
@@ -178,9 +178,8 @@ PclStatus run_cpu(int32_t mode, const PclPopEvalTables& t, const uint8_t* genes,
         *threads_used = 1;
         return PCL_OK;
     }
-    (void)threads;
-    (void)ws;
-    return PCL_ERR_INVALID_ARGUMENT;
+    return pe::evaluate_openmp(t, genes, r.population, r.omp_strategy, r.omp_schedule, threads,
+                               ws.omp_rows.empty() ? nullptr : ws.omp_rows.data(), out, threads_used);
 }
 
 void fill_quartiles(PclTimingQuartiles& q, const std::vector<double>& samples) {

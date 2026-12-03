@@ -49,7 +49,7 @@ int32_t generate(const PclPopEvalGenSpec& g, Tables& t) {
 }
 
 // Execution modes implemented so far.
-bool implemented(int mode) { return mode == PCL_MODE_SEQUENTIAL; }
+bool implemented(int mode) { return mode == PCL_MODE_SEQUENTIAL || mode == PCL_MODE_OPENMP; }
 
 // A call that passed every check runs (OK), or the mode is not implemented yet.
 bool accepted(int mode, int32_t st, const char* msg) {
@@ -219,6 +219,16 @@ struct ModeConfig {
 std::vector<ModeConfig> mode_configs() {
     std::vector<ModeConfig> v;
     v.push_back({PCL_MODE_SEQUENTIAL, PclPopEvalSpec{}, 0, "sequential"});
+    for (int strategy : {1, 2})
+        for (int schedule : {1, 2})
+            for (int threads : {1, 3, 16}) {
+                PclPopEvalSpec s{};
+                s.omp_strategy = strategy;
+                s.omp_schedule = schedule;
+                v.push_back({PCL_MODE_OPENMP, s, threads,
+                             std::string("openmp ") + (strategy == 1 ? "population" : "item") + "-parallel " +
+                                 (schedule == 1 ? "static" : "dynamic") + " x" + std::to_string(threads)});
+            }
     return v;
 }
 

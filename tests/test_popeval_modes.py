@@ -14,7 +14,7 @@ from engine.native import (PopEvalMode, PopEvalValueKind, PopulationKind, Status
                            popeval_spec)
 
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL}
+IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP}
 
 SIZES = [1, 31, 33, 257, 4099, 100003]
 SEEDS = [7, 20251201]
@@ -205,3 +205,44 @@ def test_unvalidated_benchmark(eng):
     r = eng.popeval_benchmark(PopEvalMode.SEQUENTIAL, t, g, validate=False, repetitions=2)
     assert r.status == Status.OK and not r.validated and not r.valid and r.validated_runs == 0
     assert r.compute.samples == 2
+
+
+# ----------------------------------------------------------------- OpenMP
+def test_openmp_threads_and_determinism(eng):
+    if PopEvalMode.OPENMP not in IMPLEMENTED:
+        pytest.skip("OpenMP mode not implemented yet")
+    t = eng.popeval_generate_tables(100003, 21, value_kind=PopEvalValueKind.REALISTIC)
+    g = populations(eng, t, 21)
+    seq = eng.popeval_compute(PopEvalMode.SEQUENTIAL, t, g)
+    for sched in (1, 2):
+        # Population-parallel: each candidate is summed by one thread in item
+        # order, exactly like the sequential mode -> bit-identical.
+        got = eng.popeval_compute(PopEvalMode.OPENMP, t, g,
+                                  popeval_spec(13, omp_strategy=1, omp_schedule=sched), threads=5)
+        assert np.array_equal(got, seq), sched
+    # Item-parallel, static: same team, same partition -> run-to-run identical.
+    spec = popeval_spec(13, omp_strategy=2, omp_schedule=1)
+    a = eng.popeval_compute(PopEvalMode.OPENMP, t, g, spec, threads=6)
+    b = eng.popeval_compute(PopEvalMode.OPENMP, t, g, spec, threads=6)
+    assert np.array_equal(a, b)
+    for strategy in (1, 2):
+        for threads in (1, 4, 16):
+            r = eng.popeval_benchmark(PopEvalMode.OPENMP, t, g,
+                                      popeval_spec(13, omp_strategy=strategy), threads=threads,
+                                      repetitions=2, warmup_runs=0)
+            assert r.status == Status.OK and r.threads_used == threads, (strategy, threads, r.message)
+            assert r.resolved["omp_strategy"] == strategy
+
+
+def test_openmp_more_threads_than_work(eng):
+    if PopEvalMode.OPENMP not in IMPLEMENTED:
+        pytest.skip("OpenMP mode not implemented yet")
+    t = eng.popeval_generate_tables(5, 8, value_kind=PopEvalValueKind.EXACT)
+    g = eng.popeval_generate_population(t, 2, seed=8, invalid_per_candidate=1)
+    oracle = pe.oracle_for(t, g).astype(np.float64)
+    for strategy in (1, 2):
+        for sched in (1, 2):
+            got = eng.popeval_compute(PopEvalMode.OPENMP, t, g,
+                                      popeval_spec(2, omp_strategy=strategy, omp_schedule=sched),
+                                      threads=16)
+            assert np.array_equal(got, oracle), (strategy, sched)

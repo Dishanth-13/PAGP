@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "build" / "bin"
 SEED = 20251201
 # Execution modes implemented so far.
-IMPLEMENTED = {PopEvalMode.SEQUENTIAL}
+IMPLEMENTED = {PopEvalMode.SEQUENTIAL, PopEvalMode.OPENMP}
 
 
 def accepted(mode, st, msg):
