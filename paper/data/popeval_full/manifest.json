@@ -1,0 +1,143 @@
+{
+  "created": 1796315454.7175536,
+  "dirty_tree": false,
+  "environment": {
+    "build": {
+      "api_version": 6,
+      "build_type": "Release",
+      "cuda_arch": 86,
+      "cuda_enabled": true,
+      "cuda_flags": "-D_WINDOWS -Xcompiler=\" /EHsc\" -Xcompiler=\"-O2 -Ob2\" -DNDEBUG -Xcompiler=/W3,/utf-8,/EHsc --Werror=cross-execution-space-call -arch=sm_86",
+      "cxx_flags": "/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -openmp /W4 /permissive- /utf-8 /EHsc",
+      "debug": false,
+      "msvc_full_ver": 193933523,
+      "nvcc_version": "12.6",
+      "openmp_version": 200203
+    },
+    "cpu": {
+      "logical_cores": 16,
+      "model": "13th Gen Intel(R) Core(TM) i5-13450HX",
+      "openmp_max_threads": 16,
+      "physical_cores": 10
+    },
+    "git": {
+      "branch": "main",
+      "commit": "809b5697659422bef7a5827fae6d40cf9b19dca8",
+      "dirty": false
+    },
+    "gpu": {
+      "available": true,
+      "compute_capability": "8.6",
+      "driver_version": 12070,
+      "message": "CUDA device verified: test kernel executed correctly",
+      "multiprocessors": 20,
+      "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+      "runtime_version": 12060,
+      "total_mem_mb": 6143.5
+    },
+    "library": "D:\\PAGP\\build\\bin\\pcl_core.dll",
+    "numpy": "2.4.0",
+    "os": {
+      "release": "11",
+      "system": "Windows",
+      "version": "10.0.26200"
+    },
+    "python": "3.13.5",
+    "ram_bytes": 16780759040
+  },
+  "groups": {
+    "E1": {
+      "counts": {
+        "completed": 32
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 32
+    },
+    "E2": {
+      "counts": {
+        "completed": 40
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 40
+    },
+    "E3a": {
+      "counts": {
+        "completed": 7
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 7
+    },
+    "E3b": {
+      "counts": {
+        "completed": 5
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 5
+    },
+    "E3c": {
+      "counts": {
+        "completed": 8
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 8
+    },
+    "E4": {
+      "counts": {
+        "completed": 4
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 4
+    }
+  },
+  "kind": "full",
+  "matrix_hash": "ff3932a93f69f48b",
+  "planned_configs": 96,
+  "records": 96,
+  "request": {
+    "e2_threads": null,
+    "groups": [
+      "E1",
+      "E2",
+      "E3a",
+      "E3b",
+      "E3c",
+      "E4"
+    ],
+    "kind": "full",
+    "reps": 15
+  },
+  "results_tag": "performance",
+  "run_id": "20261203-220041-full-e3d6d3",
+  "s5_evidence": {
+    "candidates": [
+      {
+        "compute_median_ms": 32.82902526855469,
+        "config_id": "32e8a8dfb3064526",
+        "tile": 2
+      },
+      {
+        "compute_median_ms": 34.05379104614258,
+        "config_id": "9d8527bb43247743",
+        "tile": 4
+      }
+    ],
+    "rule": "lower median compute of E3c (T, block 256), T in {2, 4}"
+  },
+  "s5_tile": 2,
+  "seeds": {
+    "population": 20251202,
+    "tables": 20251201
+  },
+  "status": "complete",
+  "updated": 1796316932.9655917,
+  "warmup": {
+    "cpu": 1,
+    "gpu": 2
+  }
+}

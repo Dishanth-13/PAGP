@@ -1,0 +1,93 @@
+{
+  "created": 1796312441.49843,
+  "dirty_tree": false,
+  "environment": {
+    "build": {
+      "api_version": 6,
+      "build_type": "Release",
+      "cuda_arch": 86,
+      "cuda_enabled": true,
+      "cuda_flags": "-D_WINDOWS -Xcompiler=\" /EHsc\" -Xcompiler=\"-O2 -Ob2\" -DNDEBUG -Xcompiler=/W3,/utf-8,/EHsc --Werror=cross-execution-space-call -arch=sm_86",
+      "cxx_flags": "/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -openmp /W4 /permissive- /utf-8 /EHsc",
+      "debug": false,
+      "msvc_full_ver": 193933523,
+      "nvcc_version": "12.6",
+      "openmp_version": 200203
+    },
+    "cpu": {
+      "logical_cores": 16,
+      "model": "13th Gen Intel(R) Core(TM) i5-13450HX",
+      "openmp_max_threads": 16,
+      "physical_cores": 10
+    },
+    "git": {
+      "branch": "main",
+      "commit": "9315a28054b013b6650003b1291928487817ad4b",
+      "dirty": false
+    },
+    "gpu": {
+      "available": true,
+      "compute_capability": "8.6",
+      "driver_version": 12070,
+      "message": "CUDA device verified: test kernel executed correctly",
+      "multiprocessors": 20,
+      "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+      "runtime_version": 12060,
+      "total_mem_mb": 6143.5
+    },
+    "library": "D:\\PAGP\\build\\bin\\pcl_core.dll",
+    "numpy": "2.4.0",
+    "os": {
+      "release": "11",
+      "system": "Windows",
+      "version": "10.0.26200"
+    },
+    "python": "3.13.5",
+    "ram_bytes": 16780759040
+  },
+  "groups": {
+    "E3c": {
+      "counts": {
+        "completed": 8
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 8
+    },
+    "E4": {
+      "counts": {
+        "completed": 4
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 4
+    }
+  },
+  "kind": "groups",
+  "matrix_hash": "3104f97ff18b086d",
+  "planned_configs": 12,
+  "records": 12,
+  "request": {
+    "e2_threads": null,
+    "groups": [
+      "E3c",
+      "E4"
+    ],
+    "kind": "groups",
+    "reps": 15
+  },
+  "results_tag": "performance",
+  "run_id": "20261203-211039-groups-0b71c0",
+  "s5_evidence": null,
+  "s5_tile": null,
+  "seeds": {
+    "population": 20251202,
+    "tables": 20251201
+  },
+  "status": "complete",
+  "updated": 1796312457.4908628,
+  "warmup": {
+    "cpu": 1,
+    "gpu": 2
+  }
+}

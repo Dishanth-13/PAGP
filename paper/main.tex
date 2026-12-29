@@ -1,0 +1,291 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{iftex}
+\ifXeTeX\usepackage[T1]{fontenc}\fi % Times (ptm) under XeTeX/Tectonic; no effect with pdfLaTeX
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\makeatletter
+\newcommand{\linebreakand}{%
+  \end{@IEEEauthorhalign}
+  \hfill\mbox{}\par
+  \mbox{}\hfill\begin{@IEEEauthorhalign}
+}
+\makeatother
+\begin{document}
+
+\title{Kernel Time Is Not Speedup: An Experimental Comparison of Sequential, OpenMP and CUDA Implementations Across Six Workloads}
+
+\author{\IEEEauthorblockN{Manas M. N}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{RV College of Engineering}\\
+Bengaluru, India \\
+manasmn@rvce.edu.in}
+\and
+\IEEEauthorblockN{Dishanth A M}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{RV College of Engineering}\\
+Bengaluru, India \\
+dishantham.cs23@rvce.edu.in}
+\linebreakand
+\IEEEauthorblockN{Chandan G}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{RV College of Engineering}\\
+Bengaluru, India \\
+chandang.cs23@rvce.edu.in}
+\and
+\IEEEauthorblockN{Chiranthan K}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{RV College of Engineering}\\
+Bengaluru, India \\
+chiranthank.cs23@rvce.edu.in}
+}
+
+\maketitle
+
+\begin{abstract}
+GPU speedups are often reported from kernel timings alone, on a single workload, with correctness assumed rather than checked. This paper measures how much of the benefit of OpenMP and CUDA parallelism remains when every run is validated and host-device transfers are counted. PAGP, a native C++17, OpenMP and CUDA platform, implements six workloads under one measurement protocol: matrix multiplication, sum reduction, histogramming, integer sorting, Monte Carlo estimation of pi and population fitness evaluation for a storage-tiering model. Each workload has a sequential baseline, an OpenMP version and basic and optimized CUDA versions, and every measured run is checked against an independent reference. Kernel, transfer and end-to-end times are recorded separately on a laptop GPU. Compute-bound workloads keep most of their kernel speedup end to end, whereas single bandwidth-bound passes lose it to the input upload and are matched or beaten by multi-threaded CPU code. For population evaluation, one-byte genes and evaluating several candidates per thread give the largest gains, and the block size matters more than expected.
+\end{abstract}
+
+\begin{IEEEkeywords}
+parallel computing, OpenMP, CUDA, GPU benchmarking, performance evaluation, data transfer
+\end{IEEEkeywords}
+
+\section{Introduction}
+Comparisons between multi-core CPUs and GPUs frequently disagree. Lee \textit{et al.}~\cite{lee2010debunking} showed that many reported GPU speedups shrink considerably against a properly optimized parallel CPU baseline, and Gregg and Hazelwood~\cite{gregg2011where} argued that no CPU--GPU comparison is complete without stating where the data resides before and after the computation. Kernel-only speedups against single-threaded code are nevertheless still common in practice.
+
+This work asks: \emph{for workloads of different arithmetic intensity, access pattern and output structure, how much of the speedup offered by OpenMP threads and CUDA kernels on a commodity laptop remains when correctness is checked on every run and transfers are included?} To answer it, we built PAGP (Parallel Computing Laboratory), a native platform in which each workload is implemented sequentially, with OpenMP and as basic and optimized CUDA versions that share one timing and validation protocol. The contributions are:
+\begin{itemize}
+\item one protocol, applied to six workloads, that separates kernel, transfer and end-to-end time and excludes any run that fails validation from every speedup;
+\item validation that is exact wherever the mathematics permits (integer outputs, bit-exact sums for constructed inputs) and a rigorous error bound otherwise;
+\item a population fitness workload with a cumulative CUDA optimization ablation, launch-parameter sweeps and OpenMP strategy sweeps, recorded as provenance-tagged experiment records;
+\item measurements that show when the kernel advantage survives end to end on this platform.
+\end{itemize}
+The kernels follow established designs; the contribution is the controlled, validated comparison, not a new algorithm.
+
+\section{Background and Related Work}
+OpenMP~\cite{dagum1998openmp,openmp2002} provides loop work-sharing with static or dynamic schedules and reduction clauses; CUDA~\cite{nickolls2008scalable,cudaguide} exposes threads, warps and blocks together with shared memory and registers. The optimized kernels apply known techniques: shared-memory tiling for matrix multiplication~\cite{kirk2016programming,volkov2008benchmarking}, register accumulation and warp shuffles for reduction~\cite{harris2007reduction}, replicated shared-memory sub-histograms~\cite{podlozhnyuk2007histogram}, tiled four-bit radix sorting~\cite{satish2009designing} and, on the CPU, merge-path partitioning~\cite{odeh2012merge}. Counter-based random numbers make Monte Carlo results independent of the decomposition~\cite{salmon2011parallel,steele2014fast}, and the roofline model~\cite{williams2009roofline} frames the compute- versus bandwidth-bound distinction. Because floating-point addition is not associative, parallel sums are validated against a compensated reference~\cite{neumaier1974rundungsfehler} with Higham's error bound~\cite{higham2002accuracy}. The population fitness workload is modelled on the evaluation stage of TierMind~\cite{tiermind}, a multi-objective storage-tiering optimizer based on NSGA-II~\cite{deb2002fast}; PAGP reimplements only this evaluation step, not the genetic search or the tiering system.
+
+\section{Platform Architecture}\label{sec:arch}
+Fig.~\ref{fig:arch} shows the layers of PAGP. All computation is in one native library built from C++17 and CUDA sources, which exports a C interface with fixed-width structures and explicit status codes. A Python \texttt{ctypes} layer generates deterministic inputs, computes references, invokes each mode and derives the metrics; timing happens inside the native code, so Python adds no measured overhead. A Streamlit dashboard and an experiment driver use the same interface and play no part in the measurements. Three rules are enforced throughout: a CUDA mode never falls back to the CPU; a run that fails validation keeps its timings but is excluded from every speedup and throughput figure; and invalid parameters, such as a block size that the kernel's register use cannot support, are rejected rather than adjusted.
+
+\begin{figure}[t]
+\centerline{\includegraphics[width=0.92\columnwidth]{figures/architecture.pdf}}
+\caption{PAGP layers. Timing, statistics and validation run in the native engine; the Python layer and the front ends only orchestrate.}
+\label{fig:arch}
+\end{figure}
+
+\section{Workloads and Implementations}\label{sec:workloads}
+Table~\ref{tab:workloads} summarizes the four implementations of each workload and the validation applied to them. Every mode of a workload receives bit-identical inputs from a counter-based SplitMix64 generator~\cite{steele2014fast}, so differences in output can only come from the implementation.
+
+\begin{table*}[t]
+\caption{Workloads, implementations and validation}
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\begin{tabular}{|L{0.125\textwidth}|L{0.11\textwidth}|L{0.135\textwidth}|L{0.15\textwidth}|L{0.19\textwidth}|L{0.16\textwidth}|}
+\hline
+\textbf{Workload} & \textbf{Sequential} & \textbf{OpenMP} & \textbf{CUDA basic} & \textbf{CUDA optimized} & \textbf{Validation} \\
+\hline
+W1 Matrix multiplication (FP32) & i--p--j loop order & output rows, static & global memory, $16{\times}16$ blocks & shared-memory tiles, $16{\times}16$ & relative and absolute tolerance \\
+\hline
+W2 Sum reduction (FP64) & left to right & \texttt{reduction(+)} & interleaved tree, relaunched & grid-stride, warp shuffles, 2 launches & error bound~\eqref{eq:bound}; bit-exact inputs \\
+\hline
+W3 Histogram (int32) & single pass & private histograms, parallel merge & global atomics & per-warp shared-memory sub-histograms & exact counts, conservation \\
+\hline
+W4 Sorting (int32) & \texttt{std::sort} & chunk sort, merge-path merge & 1-bit LSD radix, 32 passes & 4-bit tiled LSD radix, 8 passes & exact, ordered, same multiset \\
+\hline
+W5 Monte Carlo $\pi$ & counter-based RNG & \texttt{reduction(+)} & \multicolumn{2}{L{0.355\textwidth}|}{single version: grid-stride loop, warp shuffles, one atomic per block} & identical integer count \\
+\hline
+W6 Population fitness & per candidate & population- or item-parallel & S0: AoS tables, int32 genes, tree & resident tables, uint8 genes, SoA, shuffles, tiling & bit-exact or error bound \\
+\hline
+\end{tabular}
+\label{tab:workloads}
+\end{center}
+\end{table*}
+
+\subsection{Workloads W1--W5}
+In W1 the sequential loop order i--p--j gives unit-stride access, and OpenMP rows are bit-identical to the sequential result; the tiled kernel stages $16{\times}16$ tiles of both operands in shared memory. Because the GPU fuses multiply and add, products are accepted when $|x-x_{\mathrm{ref}}| \le 10^{-4}\sqrt{k} + 10^{-4}|x_{\mathrm{ref}}|$. In W2 the basic kernel uses one element per thread, an interleaved tree and repeated launches; the optimized kernel accumulates in registers over a fixed grid of $8\times$ the SM count, combines with warp shuffles and needs exactly two launches. Sums are checked against a compensated reference with
+\begin{equation}
+|s - s_{\mathrm{ref}}| \le \left(\gamma_{n-1} + 2u + n u^2\right)\textstyle\sum_i |x_i|,\quad \gamma_m = \frac{mu}{1-mu},\label{eq:bound}
+\end{equation}
+where $u = 2^{-53}$~\cite{higham2002accuracy}; inputs whose partial sums are exact in any order must also match bit for bit. In W3, OpenMP threads fill cache-line-padded private histograms, so no atomics are needed; the optimized kernel keeps one sub-histogram per warp in shared memory, so a hot bin is contended only within a warp. Four input distributions, from uniform to concentrated (95\% identical values), control contention. In W4 both radix sorts flip the sign bit and use a hand-written device-wide scan; the optimized one ranks four-bit digits inside a tile in shared memory so that the global scatter is coalesced. In W5 every coordinate is a pure function of seed and sample index and the inside test uses exact 64-bit integer arithmetic, so all modes evaluate the same samples and must return the same count; the standard error is $\mathrm{SE} = 4\sqrt{p(1-p)/N}$ with $p=\pi/4$.
+
+\subsection{Population Fitness Evaluation (W6)}\label{sec:popeval}
+W6 evaluates $P$ candidate placements of $N$ data items over three storage tiers. A candidate is a gene vector $x_i \in \{0,1,2\}$; per-item tables hold each tier's cost, weighted latency and criticality flag, plus item size, request rate and current tier. For each candidate, eleven raw aggregates are computed (storage cost, weighted latency, migrated volume, volume and request rate per tier, criticality and invalid-gene counts), and three objectives and ten constraints are derived from them on the host with the TierMind formulas~\cite{tiermind}. The work is $O(PN)$ lookups and additions with little arithmetic per lookup.
+
+OpenMP distributes either candidates (population-parallel, bit-identical to sequential) or 4096-item chunks with per-thread partial rows (item-parallel), with a static or dynamic schedule. The basic kernel (S0) uses int32 genes, array-of-structures (AoS) tables re-uploaded in every run, a shared-memory tree per aggregate and a deterministic second stage. The optimized kernel makes each choice a switch, applied cumulatively in the ablation: S1 resident tables (uploaded once; the upload is reported separately), S2 one-byte genes, S3 structure-of-arrays (SoA) layout, S4 warp shuffles, S5 $T$ candidates per thread so that each item's table entries are loaded once and reused from registers, and S6 FP64 atomics instead of the second stage. With the S0 switches it is bit-identical to the basic kernel. With exact-integer tables every partial sum is an integer below $2^{53}$, so all modes must match the reference bit for bit, and the reference is itself checked against an int64 oracle; with realistic tables, counts must match and floating aggregates must satisfy~\eqref{eq:bound}.
+
+\section{Experimental Methodology}\label{sec:method}
+\subsection{Platform}
+Table~\ref{tab:env} lists the platform, taken from the build metadata exported by the library and the environment record stored with each W6 run. All measurements were made on mains power; on battery the GPU clock was observed to be capped.
+
+\begin{table}[t]
+\caption{Experimental platform}
+\begin{center}
+\footnotesize
+\begin{tabular}{|l|l|}
+\hline
+\textbf{Component} & \textbf{Configuration} \\
+\hline
+CPU & Core i5-13450HX, 6P+4E cores, 16 threads \\
+Memory & 16 GB system RAM \\
+GPU & RTX 3050 Laptop, 6 GB, CC 8.6, 20 SMs \\
+Driver / CUDA & 566.07 / Toolkit 12.6, \texttt{sm\_86} \\
+Compiler & MSVC 19.39, \texttt{/O2}, OpenMP 2.0 \\
+Build / OS & CMake 3.31 + Ninja 1.12 / Windows 11 \\
+\hline
+\end{tabular}
+\label{tab:env}
+\end{center}
+\end{table}
+
+\subsection{Timing Protocol and Metrics}
+CPU modes are timed with \texttt{std::chrono::steady\_clock} around the computation only; inputs and buffers are prepared untimed. GPU modes are timed with CUDA event pairs around the host-to-device copy (H2D), the kernel launches (\emph{kernel} time), the device-to-host copy (D2H) and all three together (\emph{end-to-end}). Allocation and context creation are excluded, host memory is pageable, and in W6 the one-time upload of resident tables is reported separately from the per-run gene upload. Each configuration runs untimed warm-ups (one CPU run; two GPU runs and at least 500\,ms of GPU work) and then $R$ timed repetitions. The 500\,ms rule was added after we found that the GPU needs several hundred milliseconds of load to leave its idle clock state; without it, compute-bound kernel times were up to $2.5\times$ too long. We report medians, together with minimum, standard deviation and, in W6, interquartile range.
+
+Speedup is $S = T_{\mathrm{seq}}/T_{\mathrm{mode}}$ using medians from the same experiment. For CUDA modes $S$ uses end-to-end time; the kernel-only speedup $S_k$ is always labelled as such. OpenMP efficiency is $E = S/p$, with $p$ the thread count observed inside the parallel region. Throughput (GFLOP/s, GB/s, or elements, keys, samples or item-candidate evaluations per second) is computed from compute or kernel time. We report descriptive statistics only and make no claims of statistical significance.
+
+\subsection{Data Sources and Reproducibility}
+W1--W5 were measured by one script that calls the engine's public API with 16 OpenMP threads ($R=5$ for W1 and W4, $R=10$ otherwise) and stores every result row as JSON. W6 was measured with the experiment driver, which runs a fixed matrix of 96 configurations in six groups (E1: modes at defaults over eight $(N,P)$ cells; E2: OpenMP strategy, schedule and threads; E3a: cumulative ablation S0--S6; E3b: leave one out; E3c: tile and block size; E4: block size) with realistic tables, error-bound validation and $R=15$. It writes one record per configuration plus a manifest with the git commit, compiler flags and hardware, and refuses to resume a run if these change. All figures and table values are regenerated from these records by one plotting script.
+
+\section{Results and Discussion}\label{sec:results}
+All 84 mode results of the W1--W5 campaign and all 96 W6 configurations passed validation, so every number below is a validated median. Table~\ref{tab:main} gives the largest input of each workload, Fig.~\ref{fig:scaling} shows how speedups change with input size, and Fig.~\ref{fig:breakdown} decomposes the optimized GPU time.
+
+\begin{table*}[t]
+\caption{Largest configuration of each workload (medians in ms; 16 OpenMP threads; $S$: speedup over sequential, end-to-end; $S_k$: kernel-only)}
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{|l|r|r|r|r|r|r|r|r|r|}
+\hline
+\textbf{Workload, input} & \textbf{Seq.} & \textbf{OpenMP} & \textbf{$S$ / $E$} & \textbf{Basic kernel / e2e} & \textbf{$S$} & \textbf{Opt.\ kernel / e2e} & \textbf{$S$} & \textbf{$S_k$} & \textbf{Opt.\ rate} \\
+\hline
+W1 matmul, $n=2048$ & 1167.9 & 141.7 & 8.2 / 52\% & 27.74 / 32.45 & 36.0 & 21.14 / 26.33 & 44.3 & 55.2 & 813 GFLOP/s \\
+W2 reduction, $n=10^7$ & 6.24 & 1.27 & 4.9 / 31\% & 1.241 / 8.545 & 0.73 & 0.528 / 7.522 & 0.83 & 11.8 & 152 GB/s \\
+W3 histogram, $n=10^7$, uniform & 15.55 & 2.87 & 5.4 / 34\% & 2.642 / 6.191 & 2.5 & 0.284 / 3.763 & 4.1 & 54.8 & 35.3 G elem/s \\
+W4 sorting, $n=10^7$, uniform & 764.3 & 64.26 & 11.9 / 74\% & 73.68 / 80.68 & 9.5 & 7.314 / 14.17 & 53.9 & 104.5 & 1.37 G keys/s \\
+W5 Monte Carlo, $N=10^8$ & 154.1 & 21.18 & 7.3 / 45\% & \multicolumn{2}{c|}{single version} & 1.736 / 1.777 & 86.7 & 88.8 & 57.6 G smp/s \\
+W6 population, $N=10^6$, $P=64$ & 436.2 & 40.36 & 10.8 / 68\% & 30.65 / 58.97 & 7.4 & 13.79 / 19.58 & 22.3 & 31.6 & 4.64 G evals/s \\
+\hline
+\end{tabular}
+\label{tab:main}
+\end{center}
+\end{table*}
+
+\begin{figure*}[t]
+\centerline{\includegraphics[width=\textwidth]{figures/scaling.pdf}}
+\caption{Speedup over the sequential baseline against input size for W1--W5 (log--log; medians; 16 OpenMP threads). Solid CUDA lines are end-to-end, including H2D and D2H copies; the dashed line is the optimized kernel alone. The horizontal line marks the sequential time. W5 has a single CUDA version, plotted as ``optimized''.}
+\label{fig:scaling}
+\end{figure*}
+
+\subsection{Kernel Speedup Versus End-to-End Speedup}
+The gap between the dashed and solid lines in Fig.~\ref{fig:scaling} is the cost of moving data. It is small where the kernel performs many operations per transferred byte: matrix multiplication at $n=2048$ performs $2n^3$ operations on $3n^2$ values, so transfers are 19\% of the GPU time (Fig.~\ref{fig:breakdown}) and the end-to-end speedup of $44\times$ stays close to the $55\times$ kernel speedup. Monte Carlo transfers no input at all; its only copy is an 8-byte count, and end-to-end time is within 3\% of kernel time.
+
+Reduction is the opposite case. The optimized kernel reads its input at 152\,GB/s and is $11.8\times$ faster than the sequential loop, but uploading the 80\,MB array over PCIe takes 6.9\,ms, longer than the entire sequential sum (6.2\,ms). End-to-end, both CUDA reductions are slower than sequential at every size tested (best $0.83\times$), while 16 OpenMP threads reach $4.9\times$. The histogram behaves similarly: the shared-memory kernel needs 0.28\,ms, but 92\% of the end-to-end time is the 40\,MB upload, so its $55\times$ kernel speedup becomes $4.1\times$, below the $5.4\times$ of OpenMP. For a single bandwidth-bound pass the GPU pays off only if the data already resides on the device~\cite{gregg2011where}.
+
+\begin{figure}[t]
+\centerline{\includegraphics[width=\columnwidth]{figures/breakdown.pdf}}
+\caption{Composition of the optimized CUDA time at the largest input of each workload (W1 $n=2048$; W2--W4 $n=10^7$; W5 $N=10^8$; W6 $N=10^6$, $P=64$). Labels give the end-to-end median.}
+\label{fig:breakdown}
+\end{figure}
+
+\subsection{Input Size and Crossover Points}
+Every parallel version has a fixed cost: a parallel region, a kernel launch or a minimum transfer. At small inputs this cost dominates. For $10^4$ keys the 32-pass basic radix sort is $2.8\times$ slower than \texttt{std::sort}, and at $10^5$ Monte Carlo samples the GPU ($1.7\times$) is slower than OpenMP ($2.9\times$). From $10^5$ keys onwards the optimized radix sort is faster than OpenMP end-to-end, reaching $53.9\times$ end-to-end at $10^7$ keys against $11.9\times$ for OpenMP. The baseline also depends on the data: on sorted input \texttt{std::sort} needs 70.0 instead of 764.3\,ms while the radix kernel stays at 7.3\,ms, so the GPU speedup falls to $4.9\times$, the GPU (14.4\,ms end-to-end) only narrowly beats OpenMP (16.4\,ms), and the basic radix sort (80.8\,ms) is slower than sequential.
+
+\subsection{CPU Parallelism}
+OpenMP efficiency with 16 threads lies between 31\% and 74\% at the largest sizes; the six hyper-threaded performance cores and four efficiency cores are not 16 equal cores. Bandwidth-bound reduction and histogramming saturate at about $5\times$, whereas sorting reaches $11.9\times$ because chunk sorts work on cache-resident data and perform fewer comparisons in total. Sequential matrix multiplication drops from 29.0 to 14.7\,GFLOP/s between $n=512$ and $n=2048$ as $B$ outgrows the cache, which partly explains the rising OpenMP speedup.
+
+\subsection{Algorithm Choice on the GPU}
+The optimized CUDA versions are always faster than the basic ones, by very different margins. Tiling raises matrix-multiplication throughput from 619 to 813\,GFLOP/s ($1.31\times$). The four-bit radix sort is $10\times$ faster than the one-bit version because it makes 8 passes instead of 32 and scatters coalesced runs. The data dependence of atomic contention is clearly visible in the histogram: at $n=10^7$ and 256 bins the global-atomic kernel takes 1.79\,ms (normal), 2.64\,ms (uniform), 3.28\,ms (skewed) and 5.31\,ms (concentrated), whereas the per-warp shared-memory kernel takes 0.282--0.285\,ms for all four distributions.
+
+\subsection{Correctness}
+The CUDA matrix products differed from the sequential result by at most $3.4\times10^{-5}$ at $n=2048$ (the OpenMP product was bit-identical), and every reduction returned the exact sum because the generated values make all partial sums representable. All Monte Carlo modes returned identical integer counts; the estimate at $N=10^8$ is 3.1414659 with $|\hat\pi-\pi| = 1.27\times10^{-4}$ against a standard error of $1.64\times10^{-4}$, and the ratio of error to SE stayed between 0.66 and 0.92 for $N=10^5$ to $10^8$. In W6 with realistic tables, the largest ratio of observed error to the bound~\eqref{eq:bound} was $3.3\times10^{-4}$ over all CUDA configurations and $6.9\times10^{-3}$ for the CPU modes, whose plain left-to-right sums differ most from the compensated reference; the two smoke runs (40 configurations each, exact tables, $N\in\{4099, 100003\}$, $P\in\{7, 64\}$) were bit-exact for every mode.
+
+\subsection{Population Fitness Evaluation}
+Table~\ref{tab:w6} lists the E1 results for two cells. At $N=10^6$ and $P=64$ the optimized kernel is $2.2\times$ faster than the basic kernel, and because the tables stay resident and genes are one byte, its per-run upload is 5.6\,ms instead of 28.2\,ms. The end-to-end speedup over sequential grows from $7.4\times$ to $22.3\times$, about twice the $10.8\times$ of OpenMP. The residency benefit has a price: the one-time table upload took 42.2\,ms, more than two complete evaluations, so it pays off only when the same tables are evaluated repeatedly, as they are across the generations of a genetic search. For the smallest cell ($N=10^4$, $P=64$) OpenMP is faster than the optimized GPU version (0.39 versus 0.82\,ms end-to-end).
+
+\begin{table}[t]
+\caption{W6 execution modes at defaults (E1; medians in ms; $R=15$)}
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{|l|r|r|r|r|r|}
+\hline
+\textbf{Mode} & \textbf{Compute} & \textbf{H2D} & \textbf{End-to-end} & \textbf{$S$} & \textbf{$S_k$} \\
+\hline
+\multicolumn{6}{|l|}{$N=10^6$, $P=64$} \\
+\hline
+Sequential & 436.2 & -- & 436.2 & 1.0 & -- \\
+OpenMP, 16 thr. & 40.36 & -- & 40.36 & 10.8 & -- \\
+CUDA basic (S0) & 30.65 & 28.23 & 58.97 & 7.4 & 14.2 \\
+CUDA optimized & 13.79 & 5.65 & 19.58 & 22.3 & 31.6 \\
+\hline
+\multicolumn{6}{|l|}{$N=10^5$, $P=1024$} \\
+\hline
+Sequential & 690.1 & -- & 690.1 & 1.0 & -- \\
+OpenMP, 16 thr. & 65.78 & -- & 65.78 & 10.5 & -- \\
+CUDA basic (S0) & 47.38 & 35.80 & 83.37 & 8.3 & 14.6 \\
+CUDA optimized & 32.71 & 8.97 & 41.83 & 16.5 & 21.1 \\
+\hline
+\end{tabular}
+\label{tab:w6}
+\end{center}
+\end{table}
+
+Fig.~\ref{fig:ablation} shows the cumulative ablation at $N=10^5$, $P=1024$. Resident tables (S1) change almost nothing here, because the tables are 6.8\,MB while the int32 genes are 410\,MB. One-byte genes (S2) cut the per-run upload from 36.2 to 8.8\,ms and remove a third of the end-to-end time. The SoA layout (S3) and warp shuffles (S4) shorten the kernel by 2\% and 7\%. Candidate tiling (S5, $T=2$) gives the largest kernel gain, from 41.6 to 33.1\,ms, because each item's table entries are loaded once for two candidates. FP64 atomics (S6) make no measurable difference. The leave-one-out runs (E3b) agree: without shuffles the S5 kernel slows from 33.1 to 53.0\,ms, without tiling to 41.6\,ms and without one-byte genes the upload grows to 56.5\,ms, whereas removing the SoA layout changes the kernel by only $-3\%$.
+
+\begin{figure}[t]
+\centerline{\includegraphics[width=\columnwidth]{figures/ablation.pdf}}
+\caption{W6 cumulative ablation (E3a, $N=10^5$, $P=1024$, block 256, $R=15$). S0: basic choices; S1: resident tables; S2: uint8 genes; S3: SoA; S4: warp shuffles; S5: two candidates per thread; S6: FP64 atomics. Kernel times vary by less than 0.25\,ms (standard deviation); the H2D part of end-to-end time varies more between configurations (8.8--15.5\,ms in S2--S6 for the same 102\,MB upload).}
+\label{fig:ablation}
+\end{figure}
+
+\begin{figure}[t]
+\centerline{\includegraphics[width=\columnwidth]{figures/tiles.pdf}}
+\caption{W6 launch-parameter sweeps at $N=10^5$, $P=1024$: (a) candidates per thread and block size on the S4 switches (E3c); (b) block size with the optimized defaults, $T=2$ (E4).}
+\label{fig:tiles}
+\end{figure}
+
+Fig.~\ref{fig:tiles} shows that the best tile size depends on the block size. With 128-thread blocks, $T=2$, 4 and 8 reduce the kernel time from 41.9 to 23.0--24.6\,ms, a $1.8\times$ gain; with 256-thread blocks the gain is only $1.3\times$. Register use grows with $T$ (56, 91, 142 and 217 registers per thread) without spilling, and $T=8$ is no faster than $T=4$. Block size has a stronger effect than expected: with the default $T=2$, the kernel takes 21.6\,ms at 64 threads per block and 53.1\,ms at 512 (4.74 versus 1.93\,G evaluations/s). Because the item grid is capped at four blocks per SM, larger blocks give each thread fewer items and the per-block reduction of $11T$ aggregates becomes relatively more expensive; at 512 threads and 91 registers per thread, only one block fits per SM. We have not profiled the kernel to separate these two effects. The shipped default of 256 threads is therefore $1.5\times$ slower than the best configuration measured. A second, independent run of the E3c and E4 groups reproduced these kernel times to within 1\%.
+
+
+
+The OpenMP sweep (E2) depends on problem shape. With many items ($N=10^6$, $P=64$) all four combinations reach 10.3--10.8$\times$ at 16 threads. With few items and many candidates ($N=10^4$, $P=1024$), the item-parallel strategy stops at $1.9\times$: its unit of work is a 4096-item chunk, so only three chunks exist and at most three threads have work. Population parallelism scales to $11.2\times$ with a dynamic schedule.
+
+\section{Limitations and Threats to Validity}
+All results come from one laptop, one GPU and one compiler, and should be read as properties of this platform. Single-core turbo falls during long sequential runs, which inflates some OpenMP speedups at the largest sizes; the GPU warm-up rule addresses clock ramp-up only. Medians of 5--15 repetitions are descriptive, not a statistical test, and separately launched experiments differ by up to about 10\%. Host buffers are pageable, so pinned memory would shorten the transfers reported here. MSVC supports only OpenMP 2.0. The hand-written kernels were not compared with vendor libraries such as cuBLAS or CUB. W6 reproduces only the evaluation stage of TierMind~\cite{tiermind} with counter-based tables that are statistically similar to, but not bit-identical with, the original, and no claim is made about the optimizer as a whole.
+
+\section{Conclusion and Future Work}
+A validated, transfer-inclusive comparison on a laptop changes the picture given by kernel timings in predictable ways. Matrix multiplication and Monte Carlo estimation, which have high arithmetic intensity or no input, keep most of their kernel speedup end to end ($44\times$ and $87\times$ over sequential). Single bandwidth-bound passes (reduction, histogramming) are dominated by the PCIe upload, so 16 OpenMP threads match or beat a GPU whose kernels are 12--55 times faster than sequential code. In sorting and population evaluation, kernel design and the choice of what to keep on the device decide the outcome: four-bit radix passes, one-byte genes, warp shuffles and candidate tiling give most of the gains, and untuned launch parameters left a further $1.5\times$ unused. Every reported run passed validation. Future work covers pinned memory with overlapped transfers, profiling of the W6 block-size effect, tuning W6 defaults from the sweep data, comparison with vendor libraries and repetition on desktop and server GPUs.
+
+\begin{thebibliography}{00}
+\bibitem{lee2010debunking} V. W. Lee \textit{et al.}, ``Debunking the 100X GPU vs. CPU myth: An evaluation of throughput computing on CPU and GPU,'' in \textit{Proc. 37th Annu. Int. Symp. Computer Architecture (ISCA)}, 2010, pp. 451--460.
+\bibitem{gregg2011where} C. Gregg and K. Hazelwood, ``Where is the data? Why you cannot debate CPU vs. GPU performance without the answer,'' in \textit{Proc. IEEE Int. Symp. Performance Analysis of Systems and Software (ISPASS)}, 2011, pp. 134--144.
+\bibitem{dagum1998openmp} L. Dagum and R. Menon, ``OpenMP: An industry standard API for shared-memory programming,'' \textit{IEEE Comput. Sci. Eng.}, vol. 5, no. 1, pp. 46--55, 1998.
+\bibitem{openmp2002} OpenMP Architecture Review Board, \textit{OpenMP C and C++ Application Program Interface, Version 2.0}, Mar. 2002.
+\bibitem{nickolls2008scalable} J. Nickolls, I. Buck, M. Garland, and K. Skadron, ``Scalable parallel programming with CUDA,'' \textit{ACM Queue}, vol. 6, no. 2, pp. 40--53, 2008.
+\bibitem{cudaguide} NVIDIA Corporation, \textit{CUDA C++ Programming Guide}, release 12.6, 2024.
+\bibitem{kirk2016programming} D. B. Kirk and W. W. Hwu, \textit{Programming Massively Parallel Processors: A Hands-on Approach}, 3rd ed. Cambridge, MA, USA: Morgan Kaufmann, 2016.
+\bibitem{volkov2008benchmarking} V. Volkov and J. W. Demmel, ``Benchmarking GPUs to tune dense linear algebra,'' in \textit{Proc. ACM/IEEE Conf. Supercomputing (SC)}, 2008, pp. 1--11.
+\bibitem{harris2007reduction} M. Harris, ``Optimizing parallel reduction in CUDA,'' NVIDIA Developer Technology, 2007.
+\bibitem{podlozhnyuk2007histogram} V. Podlozhnyuk, ``Histogram calculation in CUDA,'' NVIDIA Corporation, white paper, 2007.
+\bibitem{satish2009designing} N. Satish, M. Harris, and M. Garland, ``Designing efficient sorting algorithms for manycore GPUs,'' in \textit{Proc. IEEE Int. Symp. Parallel \& Distributed Processing (IPDPS)}, 2009, pp. 1--10.
+\bibitem{odeh2012merge} S. Odeh, O. Green, Z. Mwassi, O. Shmueli, and Y. Birk, ``Merge path---Parallel merging made simple,'' in \textit{Proc. IEEE 26th Int. Parallel and Distributed Processing Symp. Workshops}, 2012, pp. 1376--1381.
+\bibitem{salmon2011parallel} J. K. Salmon, M. A. Moraes, R. O. Dror, and D. E. Shaw, ``Parallel random numbers: As easy as 1, 2, 3,'' in \textit{Proc. Int. Conf. High Performance Computing, Networking, Storage and Analysis (SC)}, 2011, pp. 16:1--16:12.
+\bibitem{steele2014fast} G. L. Steele Jr., D. Lea, and C. H. Flood, ``Fast splittable pseudorandom number generators,'' in \textit{Proc. ACM Int. Conf. Object Oriented Programming Systems Languages \& Applications (OOPSLA)}, 2014, pp. 453--472.
+\bibitem{williams2009roofline} S. Williams, A. Waterman, and D. Patterson, ``Roofline: An insightful visual performance model for multicore architectures,'' \textit{Commun. ACM}, vol. 52, no. 4, pp. 65--76, 2009.
+\bibitem{neumaier1974rundungsfehler} A. Neumaier, ``Rundungsfehleranalyse einiger Verfahren zur Summation endlicher Summen,'' \textit{Z. Angew. Math. Mech.}, vol. 54, no. 1, pp. 39--51, 1974.
+\bibitem{higham2002accuracy} N. J. Higham, \textit{Accuracy and Stability of Numerical Algorithms}, 2nd ed. Philadelphia, PA, USA: SIAM, 2002.
+\bibitem{deb2002fast} K. Deb, A. Pratap, S. Agarwal, and T. Meyarivan, ``A fast and elitist multiobjective genetic algorithm: NSGA-II,'' \textit{IEEE Trans. Evol. Comput.}, vol. 6, no. 2, pp. 182--197, Apr. 2002.
+\bibitem{tiermind} Chandan17kota, ``PAGP\_EL (TierMind),'' GitHub repository. [Online]. Available: https://github.com/Chandan17kota/PAGP\_EL (accessed Dec. 2026).
+\end{thebibliography}
+
+\end{document}

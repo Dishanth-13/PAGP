@@ -1,0 +1,84 @@
+{
+  "created": 1796312390.4537294,
+  "dirty_tree": true,
+  "environment": {
+    "build": {
+      "api_version": 6,
+      "build_type": "Release",
+      "cuda_arch": 86,
+      "cuda_enabled": true,
+      "cuda_flags": "-D_WINDOWS -Xcompiler=\" /EHsc\" -Xcompiler=\"-O2 -Ob2\" -DNDEBUG -Xcompiler=/W3,/utf-8,/EHsc --Werror=cross-execution-space-call -arch=sm_86",
+      "cxx_flags": "/DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -openmp /W4 /permissive- /utf-8 /EHsc",
+      "debug": false,
+      "msvc_full_ver": 193933523,
+      "nvcc_version": "12.6",
+      "openmp_version": 200203
+    },
+    "cpu": {
+      "logical_cores": 16,
+      "model": "13th Gen Intel(R) Core(TM) i5-13450HX",
+      "openmp_max_threads": 16,
+      "physical_cores": 10
+    },
+    "git": {
+      "branch": "main",
+      "commit": "8c0382ddf425c30ca00c538d8aa6557cc39edd71",
+      "dirty": true
+    },
+    "gpu": {
+      "available": true,
+      "compute_capability": "8.6",
+      "driver_version": 12070,
+      "message": "CUDA device verified: test kernel executed correctly",
+      "multiprocessors": 20,
+      "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+      "runtime_version": 12060,
+      "total_mem_mb": 6143.5
+    },
+    "library": "D:\\PAGP\\build\\bin\\pcl_core.dll",
+    "numpy": "2.4.0",
+    "os": {
+      "release": "11",
+      "system": "Windows",
+      "version": "10.0.26200"
+    },
+    "python": "3.13.5",
+    "ram_bytes": 16780759040
+  },
+  "groups": {
+    "smoke": {
+      "counts": {
+        "completed": 40
+      },
+      "missing": [],
+      "state": "complete",
+      "total": 40
+    }
+  },
+  "kind": "smoke",
+  "matrix_hash": "5b57422248118535",
+  "planned_configs": 40,
+  "records": 40,
+  "request": {
+    "e2_threads": null,
+    "groups": [
+      "smoke"
+    ],
+    "kind": "smoke",
+    "reps": 3
+  },
+  "results_tag": "smoke-correctness",
+  "run_id": "20261203-210948-smoke-c3d4c8",
+  "s5_evidence": null,
+  "s5_tile": null,
+  "seeds": {
+    "population": 20251202,
+    "tables": 20251201
+  },
+  "status": "complete",
+  "updated": 1796312400.2075665,
+  "warmup": {
+    "cpu": 1,
+    "gpu": 2
+  }
+}
